@@ -65,49 +65,6 @@
       <el-empty v-else description="近 24 小时无告警" :image-size="70" />
     </el-card>
 
-    <el-card shadow="never" style="margin-top: 14px">
-      <template #header>
-        <div class="card-header-flex">
-          <span>故障处理脚本</span>
-          <span class="text-muted">选择根因分析报告，生成检查 / 修复脚本后下载到故障服务器执行</span>
-        </div>
-      </template>
-      <div class="script-toolbar">
-        <el-select v-model="scriptReport" filterable clearable placeholder="选择一份分析报告"
-                   style="width: 360px" :loading="reportsLoading">
-          <el-option v-for="r in reportOptions" :key="r.id"
-                     :label="`#${r.id} ${r.alert?.host || ''} ${r.alert?.title || ''}`"
-                     :value="r.id" />
-        </el-select>
-        <el-button type="primary" :loading="scriptLoading" :disabled="!scriptReport"
-                   @click="generateScript">生成脚本</el-button>
-        <template v-if="scripts">
-          <el-button @click="downloadScript('check')">下载检查脚本</el-button>
-          <el-button @click="downloadScript('fix')">下载修复脚本</el-button>
-        </template>
-      </div>
-      <el-alert v-if="scripts?.warning" type="warning" :closable="false" show-icon
-                :title="scripts.warning" style="margin-top: 10px" />
-      <template v-if="scripts">
-        <el-tabs v-model="scriptTab" style="margin-top: 4px">
-          <el-tab-pane label="检查脚本" name="check">
-            <pre class="script-pre">{{ scripts.check_script || '（未生成）' }}</pre>
-            <div class="script-hint">检查脚本仅包含只读命令，可安全执行。</div>
-          </el-tab-pane>
-          <el-tab-pane label="修复脚本" name="fix">
-            <pre class="script-pre">{{ scripts.fix_script || '（未生成）' }}</pre>
-            <div class="script-hint">修复脚本会变更系统，请先备份并在测试环境验证后执行。</div>
-          </el-tab-pane>
-          <el-tab-pane v-if="scripts.notes?.length" :label="`注意事项（${scripts.notes.length}）`" name="notes">
-            <ul class="script-notes">
-              <li v-for="(n, i) in scripts.notes" :key="i">{{ n }}</li>
-            </ul>
-          </el-tab-pane>
-        </el-tabs>
-      </template>
-      <el-empty v-else description="选择报告后点击「生成脚本」" :image-size="60" />
-    </el-card>
-
     <el-row :gutter="14" style="margin-top: 14px">
       <el-col :xs="24" :md="12">
         <el-card shadow="never">
@@ -395,59 +352,6 @@ async function loadHostUsage() {
 
 const resolvingId = ref(null)
 
-// 故障处理脚本：基于根因分析报告生成检查/修复脚本并下载
-const reportOptions = ref([])
-const reportsLoading = ref(false)
-const scriptReport = ref(null)
-const scriptLoading = ref(false)
-const scriptTab = ref('check')
-const scripts = ref(null)
-
-async function loadReports() {
-  reportsLoading.value = true
-  try {
-    const { data } = await api.get('/reports', { params: { page: 1, page_size: 20 } })
-    reportOptions.value = data.items || []
-  } catch (e) {
-    reportOptions.value = []
-  } finally {
-    reportsLoading.value = false
-  }
-}
-
-async function generateScript() {
-  if (!scriptReport.value) return
-  scriptLoading.value = true
-  try {
-    const { data } = await api.post(`/reports/${scriptReport.value}/scripts`)
-    scripts.value = data
-    scriptTab.value = 'check'
-    ElMessage.success(data.source === 'llm' ? '脚本已生成' : '已生成通用模板脚本')
-  } catch (e) {
-    ElMessage.error(e.response?.data?.message || '脚本生成失败')
-  } finally {
-    scriptLoading.value = false
-  }
-}
-
-function downloadScript(kind) {
-  if (!scripts.value) return
-  const content = kind === 'check' ? scripts.value.check_script : scripts.value.fix_script
-  if (!content) {
-    ElMessage.warning('该脚本内容为空')
-    return
-  }
-  const selected = reportOptions.value.find((r) => r.id === scriptReport.value)
-  const host = selected?.alert?.host || 'host'
-  const blob = new Blob([content], { type: 'text/x-shellscript;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = `myops-${kind}-report-${scriptReport.value}-${host}.sh`
-  link.click()
-  URL.revokeObjectURL(url)
-}
-
 function go(path) {
   if (path) router.push(path)
 }
@@ -477,7 +381,6 @@ async function closeAlert(row) {
 onMounted(() => {
   load()
   loadHostUsage()
-  loadReports()
 })
 </script>
 
@@ -565,34 +468,5 @@ onMounted(() => {
 @media (max-width: 768px) {
   .stat-card :deep(.el-card__body) { padding: 12px; }
   .stat-value { font-size: 20px; }
-}
-.script-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.script-pre {
-  margin: 0;
-  padding: 12px;
-  max-height: 320px;
-  overflow: auto;
-  background: var(--el-fill-color-light);
-  border-radius: 6px;
-  font-size: 12px;
-  line-height: 1.65;
-  white-space: pre-wrap;
-  word-break: break-all;
-}
-.script-hint {
-  margin-top: 8px;
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-}
-.script-notes {
-  margin: 0;
-  padding-left: 18px;
-  line-height: 1.8;
-  font-size: 13px;
 }
 </style>

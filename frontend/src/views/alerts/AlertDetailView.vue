@@ -105,10 +105,15 @@
                   <div class="chain-node-name">
                     <el-tag v-if="di === 0" size="small" type="danger" effect="dark"
                             style="margin-right:4px">故障源</el-tag>
-                    {{ n.name }}
+                    {{ n.label || n.name }}
                   </div>
+                  <div v-if="n.display" class="chain-node-detail">{{ n.display }}</div>
                   <div class="chain-node-meta">
-                    {{ n.type_name || '资产' }}<template v-if="di > 0"> · {{ n.relation_label }}</template>
+                    {{ n.type_name || '资产' }}
+                    <template v-if="n.label && n.label !== n.name">
+                      · {{ n.type_code === 'port_mapping' ? '编号' : '名称' }} {{ n.name }}
+                    </template>
+                    <template v-if="di > 0"> · {{ n.relation_label }}</template>
                     <template v-if="n.business_system"> · {{ n.business_system }}</template>
                     <template v-if="n.owner"> · {{ n.owner }}</template>
                   </div>
@@ -364,6 +369,44 @@
           <el-empty v-else description="尚未生成分析报告，点击右上角「立即分析」" :image-size="70" />
         </el-card>
 
+        <el-card shadow="never" class="panel" v-loading="scriptLoading">
+          <div class="panel-title">
+            <el-icon><Document /></el-icon> 故障处理脚本
+            <el-tag v-if="scripts" size="small" effect="plain" style="margin-left:6px">
+              {{ scripts.source === 'llm' ? 'AI 生成' : '通用模板' }}
+            </el-tag>
+            <span style="flex:1"></span>
+            <el-button v-if="report" size="small" type="primary" :loading="scriptLoading"
+                       @click="generateScript">{{ scripts ? '重新生成' : '生成脚本' }}</el-button>
+          </div>
+          <template v-if="scripts">
+            <div class="script-toolbar">
+              <el-button size="small" :icon="Download" @click="downloadScript('check')">下载检查脚本</el-button>
+              <el-button size="small" :icon="Download" @click="downloadScript('fix')">下载修复脚本</el-button>
+              <span class="script-hint">下载后到故障服务器执行</span>
+            </div>
+            <el-alert v-if="scripts.warning" type="warning" :closable="false" show-icon
+                      :title="scripts.warning" style="margin-top:10px" />
+            <el-tabs v-model="scriptTab" style="margin-top:4px">
+              <el-tab-pane label="检查脚本" name="check">
+                <pre class="script-pre">{{ scripts.check_script || '（未生成）' }}</pre>
+                <div class="script-hint">检查脚本仅包含只读命令，可安全执行。</div>
+              </el-tab-pane>
+              <el-tab-pane label="修复脚本" name="fix">
+                <pre class="script-pre">{{ scripts.fix_script || '（未生成）' }}</pre>
+                <div class="script-hint">修复脚本会变更系统，请先备份并在测试环境验证后执行。</div>
+              </el-tab-pane>
+              <el-tab-pane v-if="scripts.notes?.length" :label="`注意事项（${scripts.notes.length}）`" name="notes">
+                <ul class="script-notes">
+                  <li v-for="(n, i) in scripts.notes" :key="i">{{ n }}</li>
+                </ul>
+              </el-tab-pane>
+            </el-tabs>
+          </template>
+          <el-empty v-else :image-size="55"
+                    :description="report ? '依据本次根因分析生成检查 / 修复脚本，下载后到故障服务器执行' : '完成 AI 根因分析后可生成检查 / 修复脚本'" />
+        </el-card>
+
         <el-card shadow="never" class="panel" v-loading="kbLoading">
           <div class="panel-title">
             <el-icon><Collection /></el-icon> 相似历史事件
@@ -445,7 +488,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
-  ArrowLeft, Bottom, Collection, Coin, Cpu, Download, MagicStick, Monitor, OfficeBuilding, Operation, Promotion, Search, Tickets, TrendCharts, WarningFilled,
+  ArrowLeft, Bottom, Collection, Coin, Cpu, Document, Download, MagicStick, Monitor, OfficeBuilding, Operation, Promotion, Search, Tickets, TrendCharts, WarningFilled,
 } from '@element-plus/icons-vue'
 import api from '../../utils/api'
 import EChart from '../../components/EChart.vue'
@@ -472,6 +515,46 @@ const vmware = reactive({ matched: false, vm: null, reason: '', match_type: '' }
 const vmwareLoading = ref(false)
 const assetItems = ref([])
 const assetLoading = ref(false)
+
+// 故障处理脚本：基于本次分析报告生成检查 / 修复脚本，供用户下载到故障服务器执行
+const scripts = ref(null)
+const scriptLoading = ref(false)
+const scriptTab = ref('check')
+
+async function generateScript() {
+  if (!report.value?.id) return
+  scriptLoading.value = true
+  try {
+    const { data } = await api.post(`/reports/${report.value.id}/scripts`)
+    scripts.value = data
+    scriptTab.value = 'check'
+    ElMessage.success(data.source === 'llm' ? '脚本已生成' : '已生成通用模板脚本')
+  } catch (e) {
+    ElMessage.error(e.response?.data?.message || '脚本生成失败')
+  } finally {
+    scriptLoading.value = false
+  }
+}
+
+function downloadScript(kind) {
+  const content = kind === 'check' ? scripts.value?.check_script : scripts.value?.fix_script
+  if (!content) {
+    ElMessage.warning('该脚本内容为空')
+    return
+  }
+  const host = (alert.host || alert.host_ip || 'host').replace(/[^\w.-]/g, '_')
+  const tag = alert.event_id || report.value?.id || 'report'
+  const blob = new Blob([content], { type: 'text/x-shellscript;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `myops-${kind}-${tag}-${host}.sh`
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
+// 报告变化（重新分析 / 切换告警）后旧脚本失效
+watch(() => report.value?.id, () => { scripts.value = null })
 
 // 业务影响 + 知识库相似事件
 const impact = reactive({
@@ -1035,6 +1118,12 @@ onBeforeUnmount(stopPolling)
   font-size: 13px;
   font-weight: 600;
 }
+.chain-node-detail {
+  font-size: 12px;
+  color: var(--el-text-color-regular);
+  margin-top: 2px;
+  word-break: break-all;
+}
 .chain-node-meta {
   font-size: 12px;
   color: var(--el-text-color-secondary);
@@ -1096,6 +1185,36 @@ onBeforeUnmount(stopPolling)
 }
 .kb-outcome {
   color: var(--el-color-success);
+}
+/* 故障处理脚本 */
+.script-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.script-pre {
+  margin: 0;
+  padding: 12px;
+  max-height: 320px;
+  overflow: auto;
+  background: var(--el-fill-color-light);
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.script-hint {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+.script-notes {
+  margin: 0;
+  padding-left: 18px;
+  line-height: 1.8;
+  font-size: 13px;
 }
 @media (max-width: 768px) {
   .alert-head-actions {
