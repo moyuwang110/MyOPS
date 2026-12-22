@@ -9,7 +9,7 @@
       </div>
       <el-menu :default-active="activeMenu" :collapse="collapsed" :collapse-transition="false"
                router class="side-menu" background-color="transparent">
-        <template v-for="item in menus" :key="item.title">
+        <template v-for="item in visibleMenus" :key="item.title">
           <el-sub-menu v-if="item.children" :index="item.title">
             <template #title>
               <el-icon><component :is="item.icon" /></el-icon>
@@ -35,7 +35,7 @@
         <span class="logo-text">MYOPS 运维平台</span>
       </div>
       <el-menu :default-active="activeMenu" router @select="drawerOpen = false" class="side-menu">
-        <template v-for="item in menus" :key="item.title">
+        <template v-for="item in visibleMenus" :key="item.title">
           <el-sub-menu v-if="item.children" :index="item.title">
             <template #title>
               <el-icon><component :is="item.icon" /></el-icon>
@@ -162,72 +162,94 @@ const profileForm = reactive({ username: '', avatar: '' })
 const pwdForm = reactive({ oldPassword: '', newPassword: '', confirmPassword: '' })
 
 const menus = [
-  { title: '总览仪表盘', icon: 'Odometer', path: '/dashboard' },
-  { title: '监控大屏', icon: 'DataBoard', path: '/screen' },
+  { title: '总览仪表盘', icon: 'Odometer', path: '/dashboard', perm: 'alert.view' },
+  { title: '监控大屏', icon: 'DataBoard', path: '/screen', perm: 'alert.view' },
   {
     title: '工作台', icon: 'Platform',
     children: [
-      { title: '告警工作台', icon: 'AlarmClock', path: '/workbench' },
-      { title: 'AI 分析报告', icon: 'Document', path: '/reports' },
+      { title: '告警工作台', icon: 'AlarmClock', path: '/workbench', perm: 'alert.view' },
+      { title: 'AI 分析报告', icon: 'Document', path: '/reports', perm: 'report.view' },
+      { title: '运维知识库', icon: 'Collection', path: '/kb', perm: 'kb.view' },
     ],
   },
   {
     title: '监控中心', icon: 'Monitor',
     children: [
-      { title: 'Zabbix 主机', icon: 'Monitor', path: '/monitoring/hosts' },
-      { title: '监控项查询', icon: 'Search', path: '/monitoring' },
-      { title: '未恢复问题', icon: 'Warning', path: '/monitoring/problems' },
-      { title: 'Vcenter', icon: 'Cpu', path: '/vms' },
+      { title: 'Zabbix 主机', icon: 'Monitor', path: '/monitoring/hosts', perm: 'alert.view' },
+      { title: '监控项查询', icon: 'Search', path: '/monitoring', perm: 'alert.view' },
+      { title: '未恢复问题', icon: 'Warning', path: '/monitoring/problems', perm: 'alert.view' },
+      { title: 'Vcenter', icon: 'Cpu', path: '/vms', perm: 'asset.view' },
     ],
   },
   {
     title: '告警中心', icon: 'Bell',
     children: [
-      { title: '告警列表', icon: 'List', path: '/alerts' },
-      { title: '已恢复告警', icon: 'CircleCheck', path: '/alerts/resolved' },
+      { title: '告警列表', icon: 'List', path: '/alerts', perm: 'alert.view' },
+      { title: '已恢复告警', icon: 'CircleCheck', path: '/alerts/resolved', perm: 'alert.view' },
     ],
   },
   {
     title: '资产中心', icon: 'Coin',
     children: [
-      { title: '资产列表', icon: 'Files', path: '/assets' },
-      { title: '类型与属性', icon: 'Grid', path: '/assets/types' },
-      { title: '关系拓扑', icon: 'Share', path: '/assets/topology' },
-      { title: '变更记录', icon: 'Tickets', path: '/assets/changes' },
+      { title: '资产列表', icon: 'Files', path: '/assets', perm: 'asset.view' },
+      { title: '类型与属性', icon: 'Grid', path: '/assets/types', perm: 'asset.view' },
+      { title: '关系拓扑', icon: 'Share', path: '/assets/topology', perm: 'asset.view' },
+      { title: '变更记录', icon: 'Tickets', path: '/assets/changes', perm: 'asset.view' },
     ],
   },
-  { title: '日志查询', icon: 'Notebook', path: '/logs' },
+  {
+    title: '日志中心', icon: 'Notebook',
+    children: [
+      { title: '日志查询', icon: 'Tickets', path: '/logs', perm: 'log.view' },
+      { title: '日志分析', icon: 'DataAnalysis', path: '/logs/analysis', perm: 'log.view' },
+    ],
+  },
   {
     title: '报表中心', icon: 'DataAnalysis',
     children: [
-      { title: '报表输出', icon: 'Printer', path: '/report-output' },
-      { title: '服务器运行分析', icon: 'TrendCharts', path: '/report-output/runtime' },
+      { title: '报表输出', icon: 'Printer', path: '/report-output', perm: 'report.view' },
+      { title: '服务器运行分析', icon: 'TrendCharts', path: '/report-output/runtime', perm: 'report.view' },
     ],
   },
   {
     title: '运维工具箱', icon: 'Tools',
     children: [
-      { title: 'IPAM 管理', icon: 'Connection', path: '/ipam' },
+      { title: 'IPAM 管理', icon: 'Connection', path: '/ipam', perm: 'asset.view' },
     ],
   },
-  { title: 'AI 分析 Agent', icon: 'MagicStick', path: '/agents' },
   {
     title: '系统配置', icon: 'Setting',
     children: [
-      { title: 'Zabbix', icon: 'Link', path: '/settings/zabbix' },
-      { title: '大模型', icon: 'ChatDotRound', path: '/settings/llm' },
-      { title: '日志平台', icon: 'Memo', path: '/settings/logs' },
-      { title: 'VMware vCenter', icon: 'Cpu', path: '/settings/vmware' },
-      { title: '通知渠道', icon: 'Message', path: '/settings/notify' },
-      { title: '分析参数', icon: 'Operation', path: '/settings/system' },
+      { title: 'Zabbix', icon: 'Link', path: '/settings/zabbix', perm: 'config.view' },
+      { title: '大模型', icon: 'ChatDotRound', path: '/settings/llm', perm: 'config.view' },
+      { title: '日志平台', icon: 'Memo', path: '/settings/logs', perm: 'config.view' },
+      { title: 'VMware vCenter', icon: 'Cpu', path: '/settings/vmware', perm: 'config.view' },
+      { title: '通知渠道', icon: 'Message', path: '/settings/notify', perm: 'config.view' },
+      { title: '分析参数', icon: 'Operation', path: '/settings/system', perm: 'config.view' },
+      { title: 'AD 域认证', icon: 'User', path: '/settings/ad', perm: 'config.view' },
+      { title: 'AI 分析 Agent', icon: 'MagicStick', path: '/agents', perm: 'config.view' },
+      { title: '用户与权限', icon: 'UserFilled', path: '/users', perm: 'user.manage' },
     ],
   },
 ]
+
+// 按当前用户权限过滤菜单（无权限的分组自动隐藏）
+const visibleMenus = computed(() => {
+  const keep = (item) => !item.perm || auth.has(item.perm)
+  return menus
+    .map((item) => {
+      if (!item.children) return keep(item) ? item : null
+      const children = item.children.filter(keep)
+      return children.length ? { ...item, children } : null
+    })
+    .filter(Boolean)
+})
 
 const activeMenu = computed(() => {
   if (route.path.startsWith('/alerts/resolved')) return '/alerts/resolved'
   if (route.path.startsWith('/alerts')) return '/alerts'
   if (route.path.startsWith('/reports')) return '/reports'
+  if (route.path.startsWith('/kb')) return '/kb'
   if (route.path.startsWith('/assets')) return route.path
   if (route.path.startsWith('/settings')) {
     const tab = route.params.tab || 'zabbix'

@@ -118,6 +118,13 @@
                         <div>来源：{{ row.source === 'manual' ? '手工登记' : '自动扫描' }}</div>
                         <div v-if="row.mac">MAC：{{ row.mac }}</div>
                         <div v-if="row.hostname">主机名：{{ row.hostname }}</div>
+                        <div v-if="row.open_ports && row.open_ports.length" class="ip-tip-ports">
+                          开放端口：{{ row.open_ports.join('、') }}
+                        </div>
+                        <div v-else-if="row.status === 'used'" class="ip-tip-ports">
+                          开放端口：未探测到（禁 PING，经 ARP 或 ICMP 判定在线）
+                        </div>
+                        <div v-if="row.response_ms != null">响应延迟：{{ row.response_ms }} ms</div>
                         <div v-if="row.assigned_to">责任人：{{ row.assigned_to }}</div>
                         <div v-if="row.purpose">用途：{{ row.purpose }}</div>
                         <div v-if="row.last_seen_at">最近在线：{{ fmtTime(row.last_seen_at) }}</div>
@@ -863,6 +870,9 @@ onMounted(async () => {
 }
 .ip-tip-danger {
   color: var(--el-color-danger-light-3);
+}
+.ip-tip-ports {
+  word-break: break-all;
 }
 .ip-tip-actions {
   margin-top: 4px;

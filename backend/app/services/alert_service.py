@@ -17,6 +17,7 @@ from app.models.constants import (
     ANALYSIS_PENDING,
     SEVERITY_NUM_TO_LABEL,
     SEVERITY_NUM_TO_LABEL_STR,
+    SEVERITY_RANK,
 )
 
 logger = logging.getLogger(__name__)
@@ -123,6 +124,27 @@ def parse_zabbix_payload(data: dict[str, Any]) -> dict[str, Any]:
         "occurred_at": _parse_time(data) or utcnow(),
         "detail_text": detail,
     }
+
+
+# 告警同步阈值：仅同步「一般严重」及以上（Zabbix severity >= 3）的告警
+MIN_SYNC_SEVERITY = 3
+
+
+def severity_num(severity: str) -> int | None:
+    """把中文级别或数字级别转成 0-5；未知级别返回 None。"""
+    raw = str(severity or "").strip()
+    if not raw:
+        return None
+    if raw.isdigit():
+        num = int(raw)
+        return num if 0 <= num <= 5 else None
+    return SEVERITY_RANK.get(raw)
+
+
+def is_sync_severity(severity: str) -> bool:
+    """是否达到同步阈值（一般严重及以上），低于阈值的告警不入库。"""
+    num = severity_num(severity)
+    return num is not None and num >= MIN_SYNC_SEVERITY
 
 
 def problem_to_parsed(p: dict[str, Any], host_ip: str = "") -> dict[str, Any]:
@@ -261,6 +283,9 @@ def serialize_alert(alert: Alert) -> dict[str, Any]:
         "suppressed": bool(alert.suppressed),
         "suppress_reason": alert.suppress_reason or "",
         "correlation_group_id": alert.correlation_group_id or "",
+        # 处理状态机
+        "handling_state": alert.handling_state or "new",
+        "claimed_by": alert.claimed_by or "",
     }
 
 
@@ -296,9 +321,18 @@ async def ingest_alert(db: AsyncSession, parsed: dict[str, Any],
     """
     existing = await get_alert_by_event(db, parsed["event_id"])
     if existing is not None:
+        was_problem = existing.status == ALERT_PROBLEM
         _apply_update(existing, parsed, raw)
         await db.commit()
         await db.refresh(existing)
+        # 处理状态机：恢复报文推进「已恢复」
+        if parsed["is_recovery"] and was_problem:
+            try:
+                from app.services import alert_state_service
+                await alert_state_service.apply_system_event(
+                    db, existing, "recovered", reason="收到 Zabbix 恢复报文")
+            except Exception:  # noqa: BLE001
+                logger.exception("处理状态推进失败 alert_id=%s", existing.id)
         return existing, False
 
     # 应用降噪决策
@@ -354,7 +388,8 @@ async def ingest_alert(db: AsyncSession, parsed: dict[str, Any],
     return alert, True
 
 
-async def acknowledge_alert(db: AsyncSession, key: str) -> Alert:
+async def acknowledge_alert(db: AsyncSession, key: str,
+                            operator: str = "admin") -> Alert:
     """确认（忽略）一条告警，将 acknowledged 置为 True。"""
     alert = await find_alert(db, key)
     if alert is None:
@@ -362,10 +397,19 @@ async def acknowledge_alert(db: AsyncSession, key: str) -> Alert:
     alert.acknowledged = True
     await db.commit()
     await db.refresh(alert)
+    # 处理状态机：确认忽略（已在忽略/终态时由 apply_user_action 幂等跳过）
+    try:
+        from app.services import alert_state_service
+        if (alert.handling_state or "new") in ("new", "claimed", "analyzed"):
+            await alert_state_service.apply_user_action(
+                db, alert, "ignore", operator, "确认忽略")
+    except Exception:  # noqa: BLE001
+        logger.exception("处理状态推进失败 alert_id=%s", alert.id)
     return alert
 
 
-async def resolve_alert(db: AsyncSession, key: str) -> Alert:
+async def resolve_alert(db: AsyncSession, key: str,
+                        operator: str = "admin") -> Alert:
     """手动关闭一条告警：状态置为 resolved 并记录恢复时间。"""
     alert = await find_alert(db, key)
     if alert is None:
@@ -375,6 +419,14 @@ async def resolve_alert(db: AsyncSession, key: str) -> Alert:
         alert.recovered_at = utcnow()
     await db.commit()
     await db.refresh(alert)
+    # 处理状态机：手动关闭推进「已恢复」
+    try:
+        from app.services import alert_state_service
+        await alert_state_service.apply_system_event(
+            db, alert, "manual_resolve", reason="人工手动关闭告警",
+            operator=operator)
+    except Exception:  # noqa: BLE001
+        logger.exception("处理状态推进失败 alert_id=%s", alert.id)
     return alert
 
 

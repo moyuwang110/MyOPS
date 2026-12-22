@@ -92,6 +92,13 @@ async def lifespan(app: FastAPI):  # noqa: ANN201
     if settings.require_secure_secrets:
         validate_secure_secrets(settings)
     await init_models()
+    # 播种内置角色（幂等，须先于用户播种，保证角色可解析）
+    try:
+        from app.services import rbac_service
+        async with AsyncSessionLocal() as db:
+            await rbac_service.seed_roles(db)
+    except Exception:  # noqa: BLE001
+        logger.exception("播种内置角色失败")
     # 播种初始管理员（users 表为空时）
     try:
         from app.services import auth_service
@@ -146,7 +153,7 @@ def create_app() -> FastAPI:
     configure_logging(settings.debug)
     app = FastAPI(
         title=settings.app_name,
-        version="0.4.0",
+        version="0.7.0",
         docs_url="/docs" if settings.enable_docs else None,
         redoc_url="/redoc" if settings.enable_docs else None,
         openapi_url="/openapi.json" if settings.enable_docs else None,

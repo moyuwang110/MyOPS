@@ -112,6 +112,14 @@ async def _run_with_session(db: AsyncSession, alert_id: int,
             keywords=keywords,
         )
 
+        # 2.5) 知识库匹配：相似历史事件与处理结果（检索失败不影响主流程）
+        kb_matches: list[dict[str, Any]] = []
+        try:
+            from app.services import kb_service
+            kb_matches = await kb_service.match_for_alert(db, alert)
+        except Exception:  # noqa: BLE001
+            logger.exception("知识库匹配失败 alert_id=%s", alert.id)
+
         # 3) 大模型分析（默认供应商 + 备用降级）
         agent_obj = None
         if agent_id is not None:
@@ -134,6 +142,7 @@ async def _run_with_session(db: AsyncSession, alert_id: int,
         }
         system_prompt = agent_obj.system_prompt if agent_obj else None
         messages = build_analysis_messages(alert_view, metric_ctx, log_ctx,
+                                           kb_matches=kb_matches,
                                            system_prompt=system_prompt)
 
         llm_resp = await chain.chat(messages, json_mode=True, max_tokens=8192)
@@ -160,11 +169,13 @@ async def _run_with_session(db: AsyncSession, alert_id: int,
             "duration_ms": duration_ms,
             "agent_id": agent_obj.id if agent_obj else None,
             "agent_name": agent_obj.name if agent_obj else "",
+            "kb_matches": kb_matches,
         }
         params = {
             "before_minutes": before,
             "after_minutes": after,
             "log_keywords": keywords,
+            "kb_matches": kb_matches,
         }
 
         # 4) 报告落库
@@ -172,6 +183,14 @@ async def _run_with_session(db: AsyncSession, alert_id: int,
             db, alert.id, result, metric_ctx, log_ctx, meta, params
         )
         await _set_status(db, alert, ANALYSIS_SUCCESS)
+        # 处理状态机自动推进：已接入/已认领 → 已分析
+        try:
+            from app.services import alert_state_service
+            await alert_state_service.apply_system_event(
+                db, alert, "analysis_success",
+                reason=f"AI 分析成功（报告 #{report.id}，{llm_resp.provider}）")
+        except Exception:  # noqa: BLE001  状态推进不影响分析主流程
+            logger.exception("处理状态推进失败 alert_id=%s", alert.id)
         logger.info("告警 %s 分析成功 report=%s provider=%s 耗时=%dms",
                     alert.id, report.id, llm_resp.provider, duration_ms)
 

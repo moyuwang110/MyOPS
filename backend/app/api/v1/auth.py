@@ -1,6 +1,8 @@
 """登录 / 当前用户 / 退出 / 资料与密码修改。"""
 from __future__ import annotations
 
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
@@ -35,9 +37,22 @@ async def login(body: LoginRequest, request: Request, response: Response,
     if not allowed:
         raise BizError("登录尝试过于频繁，请稍后再试", code="rate_limited",
                        http_status=429)
+    user = await auth_service.get_user_by_username(db, body.username)
+    if user is not None and not user.enabled:
+        raise BizError("账号已被禁用，请联系管理员", code="forbidden", http_status=403)
     user = await auth_service.verify_user_credentials(db, body.username, body.password)
     if user is None:
-        raise BizError("用户名或密码错误", code="login_failed", http_status=401)
+        # 本地密码不可用时尝试 AD 域认证（域账号密码由域控校验）
+        from app.services import ad_service
+        info, ad_cfg = await ad_service.authenticate_login(
+            db, body.username, body.password
+        )
+        if info is None:
+            raise BizError("用户名或密码错误", code="login_failed", http_status=401)
+        user = await ad_service.ensure_user(db, info, ad_cfg or {}, user)
+        user.last_login_at = datetime.utcnow()
+        await db.commit()
+        await db.refresh(user)
     result = build_login_response(user.username, user.avatar)
     response.set_cookie(
         key=TOKEN_COOKIE,
@@ -51,13 +66,24 @@ async def login(body: LoginRequest, request: Request, response: Response,
     return result.model_dump()
 
 
-@router.get("/me", summary="当前登录用户")
+@router.get("/me", summary="当前登录用户（含角色与权限）")
 async def me(username: str = Depends(get_current_user),
              db: AsyncSession = Depends(get_db)) -> dict[str, object]:
     user = await auth_service.get_user_by_username(db, username)
     if user is None:
         raise BizError("用户不存在", code="not_found", http_status=404)
-    return {"id": user.id, "username": user.username, "avatar": user.avatar}
+    from app.services import rbac_service
+    return {
+        "id": user.id,
+        "username": user.username,
+        "display_name": user.display_name or user.username,
+        "avatar": user.avatar,
+        "email": user.email or "",
+        "role": user.role,
+        "role_name": await rbac_service.role_name(db, user.role),
+        "auth_source": user.auth_source or "local",
+        "permissions": await rbac_service.permissions_of(db, user),
+    }
 
 
 class ProfileUpdate(BaseModel):
@@ -68,6 +94,7 @@ class ProfileUpdate(BaseModel):
 @router.put("/profile", summary="修改用户名/头像")
 async def update_profile(
     body: ProfileUpdate,
+    response: Response,
     db: AsyncSession = Depends(get_db),
     username: str = Depends(get_current_user),
 ) -> dict[str, object]:
@@ -78,7 +105,23 @@ async def update_profile(
         user = await auth_service.update_profile(db, user, body.username, body.avatar)
     except ValueError as exc:
         raise BizError(str(exc), code="invalid", http_status=400) from exc
-    return {"id": user.id, "username": user.username, "avatar": user.avatar}
+    data: dict[str, object] = {
+        "id": user.id, "username": user.username, "avatar": user.avatar,
+    }
+    if user.username != username:
+        # 用户名即 JWT subject，改名后需换发令牌，否则旧令牌会被判为非法用户
+        refreshed = build_login_response(user.username, user.avatar)
+        response.set_cookie(
+            key=TOKEN_COOKIE,
+            value=refreshed.access_token,
+            max_age=settings.jwt_expire_minutes * 60,
+            httponly=True,
+            samesite="lax",
+            secure=settings.cookie_secure,
+            path="/",
+        )
+        data["access_token"] = refreshed.access_token
+    return data
 
 
 class PasswordChange(BaseModel):

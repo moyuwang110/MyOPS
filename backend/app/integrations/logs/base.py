@@ -1,7 +1,7 @@
 """日志平台适配器基类与归一化结构。"""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from app.core.exceptions import IntegrationError
@@ -13,11 +13,14 @@ class LogQuery:
     end_ts: int
     keyword: str = ""          # 原始查询串（用户输入，平台原生语法）
     host: str = ""
-    level: str = ""            # 日志级别筛选（归一化后匹配，如 error/warn/info）
+    level: str = ""            # 日志级别筛选（中文标准值，如 严重/错误/警告/信息）
     source: str = ""           # 来源筛选（如 OpenObserve 日志流 / channel）
     limit: int = 100
     # 多关键词（任一匹配，OR 语义）；为空则回退到 keyword
     keywords: list[str] | None = None
+    # 多选筛选：同一维度内取并集（OR），不同维度之间取交集（AND）
+    levels: list[str] = field(default_factory=list)
+    hosts: list[str] = field(default_factory=list)
 
 
 class LogPlatformClient:
@@ -37,14 +40,24 @@ class LogPlatformClient:
         return len(rows)
 
     def _filter_rows(self, rows: list[dict], q: LogQuery) -> list[dict]:
-        """归一化后按 level / source 过滤（跨平台统一）。"""
-        if not q.level and not q.source:
-            return rows
-        lv = q.level.strip().lower()
+        """归一化后按 level / source 过滤（跨平台统一）。
+
+        level 已在各适配器归一化为中文标准值，前端筛选项也是中文，
+        此处做精确等值匹配；同时兼容英文关键词输入（自动转中文）。
+        """
+        levels: list[str] = []
+        raw_levels = q.levels or ([q.level] if q.level else [])
+        try:
+            from app.integrations.logs.openobserve import normalize_level
+            levels = [normalize_level(x) for x in raw_levels if str(x).strip()]
+        except Exception:  # noqa: BLE001
+            levels = [str(x).strip() for x in raw_levels if str(x).strip()]
+        level_set = set(levels)
         src = q.source.strip().lower()
         out: list[dict] = []
         for r in rows:
-            if lv and lv not in (r.get("level") or "").lower():
+            # 多选级别：命中任一即保留（并集）
+            if level_set and (r.get("level") or "") not in level_set:
                 continue
             if src and src not in (r.get("source") or "").lower():
                 continue

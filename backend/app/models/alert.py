@@ -49,6 +49,16 @@ class Alert(Base, TimestampMixin):
     recovery_raw_payload: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     detail_text: Mapped[str] = mapped_column(Text, default="")
 
+    # ---------- 处理状态机（接入→认领→分析→处置→恢复→复盘） ----------
+    # 处理状态：new/claimed/analyzed/handling/resolved/reviewed/ignored
+    handling_state: Mapped[str] = mapped_column(String(24), default="new", index=True)
+    # 认领人（值班处理者）
+    claimed_by: Mapped[str] = mapped_column(String(64), default="")
+    # 复盘记录与复盘人
+    review_note: Mapped[str] = mapped_column(Text, default="")
+    reviewed_by: Mapped[str] = mapped_column(String(64), default="")
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
     # ---------- 降噪字段 ----------
     # 去重指纹：host + trigger_id + title 的哈希，同一指纹在时间窗口内视为重复
     dedup_key: Mapped[str] = mapped_column(String(64), default="", index=True)

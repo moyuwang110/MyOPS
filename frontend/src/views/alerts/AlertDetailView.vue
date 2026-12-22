@@ -36,15 +36,131 @@
                        :label="`${a.name}（${a.provider}/${a.model || '默认'}）${a.is_default ? ' · 默认' : ''}`"
                        :value="a.id" />
           </el-select>
-          <el-button type="primary" :icon="MagicStick" :loading="analyzing"
+          <el-button v-if="auth.has('analysis.run')" type="primary" :icon="MagicStick" :loading="analyzing"
                      @click="runAnalyze">
             {{ alert.analysis_status === 'pending' ? '立即分析' : '重新分析' }}
           </el-button>
-          <el-button :icon="Download" :disabled="!alert.report" @click="exportReport">导出报告</el-button>
-          <el-button type="success" :icon="Promotion" :disabled="!alert.report"
+          <el-button v-if="auth.has('report.export')" :icon="Download" :disabled="!alert.report" @click="exportReport">导出报告</el-button>
+          <el-button v-if="auth.has('alert.notify')" type="success" :icon="Promotion" :disabled="!alert.report"
                      @click="openNotify">推送通知</el-button>
         </div>
       </div>
+    </el-card>
+
+    <!-- 业务影响：从"哪台主机异常"到"哪些业务受影响、谁来处理" -->
+    <el-card shadow="never" class="panel" style="margin-top: 14px" v-loading="impactLoading">
+      <div class="panel-title">
+        <el-icon><OfficeBuilding /></el-icon> 业务影响
+        <el-tag v-if="impact.matched" size="small" type="success" effect="plain" style="margin-left:6px">
+          影响计算 {{ impact.computed_ms }}ms
+        </el-tag>
+        <span style="flex:1"></span>
+        <el-link type="primary" @click="$router.push('/assets/topology')">
+          关系拓扑（维护依赖关系）
+        </el-link>
+      </div>
+
+      <template v-if="impact.matched">
+        <div class="impact-summary">
+          <div class="impact-cell">
+            <span class="impact-label">受影响业务</span>
+            <template v-if="impact.affected_business_systems?.length">
+              <el-tag v-for="b in impact.affected_business_systems" :key="b" size="small"
+                      type="danger" effect="plain" class="impact-tag">{{ b }}</el-tag>
+            </template>
+            <span v-else class="text-muted">未登记（补全资产的业务系统字段）</span>
+          </div>
+          <div class="impact-cell">
+            <span class="impact-label">责任人</span>
+            <template v-if="impact.owners?.length">
+              <el-tag v-for="o in impact.owners" :key="o" size="small" effect="plain"
+                      class="impact-tag">{{ o }}</el-tag>
+            </template>
+            <span v-else class="text-muted">未配置</span>
+          </div>
+          <div class="impact-cell">
+            <span class="impact-label">维护窗口</span>
+            <template v-if="impact.maintenance?.length">
+              <el-tag v-for="m in impact.maintenance" :key="m.name" size="small" type="warning"
+                      effect="plain" class="impact-tag">
+                {{ m.name }}{{ m.window ? `（${m.window}）` : '' }}
+              </el-tag>
+            </template>
+            <span v-else class="text-muted">不在维护窗口</span>
+          </div>
+        </div>
+
+        <!-- 依赖链路：主机 → 承载应用/数据库 → 上游依赖 -->
+        <div v-if="impact.chain?.length" class="impact-chain">
+          <template v-for="(layer, di) in impact.chain" :key="di">
+            <div v-if="di > 0" class="chain-arrow">
+              <el-icon><Bottom /></el-icon>
+              <span>受影响</span>
+            </div>
+            <div class="chain-layer">
+              <span class="chain-depth">L{{ di }}</span>
+              <div class="chain-nodes">
+                <div v-for="n in layer.nodes" :key="n.id" class="chain-node"
+                     :class="{ 'chain-root': di === 0 }">
+                  <div class="chain-node-name">
+                    <el-tag v-if="di === 0" size="small" type="danger" effect="dark"
+                            style="margin-right:4px">故障源</el-tag>
+                    {{ n.name }}
+                  </div>
+                  <div class="chain-node-meta">
+                    {{ n.type_name || '资产' }}<template v-if="di > 0"> · {{ n.relation_label }}</template>
+                    <template v-if="n.business_system"> · {{ n.business_system }}</template>
+                    <template v-if="n.owner"> · {{ n.owner }}</template>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </template>
+        </div>
+
+        <el-alert v-if="impact.missing_links?.length" type="warning" :closable="false"
+                  show-icon style="margin-top:10px"
+                  :title="`链路完整度提示（${impact.missing_links.length} 项待补全）`">
+          <div v-for="(m, i) in impact.missing_links" :key="i" class="missing-link">{{ m }}</div>
+        </el-alert>
+      </template>
+      <el-empty v-else-if="!impactLoading" :description="impact.reason || '未匹配到资产'"
+                :image-size="60" />
+    </el-card>
+
+    <!-- 处理状态机：接入 → 认领 → 分析 → 处置 → 恢复 → 复盘 -->
+    <el-card shadow="never" class="panel" style="margin-top: 14px">
+      <div class="panel-title">
+        <el-icon><Operation /></el-icon> 处理状态
+        <el-tag v-if="handling.state === 'ignored'" type="info" size="small"
+                effect="plain" style="margin-left:6px">已忽略（终态）</el-tag>
+        <el-tag v-else size="small" type="primary" effect="plain" style="margin-left:6px">
+          {{ handling.state_label }}
+        </el-tag>
+        <span v-if="handling.claimed_by" class="text-muted" style="margin-left:8px">
+          当前处理人：{{ handling.claimed_by }}
+        </span>
+        <span style="flex:1"></span>
+        <el-button v-for="act in handling.allowed_actions" :key="act.action"
+                   size="small"
+                   :type="act.action === 'claim' ? 'primary' : (act.action === 'review' ? 'success' : 'default')"
+                   @click="doStateAction(act)">{{ act.label }}</el-button>
+      </div>
+      <el-steps v-if="handling.state !== 'ignored'" :active="stateStep"
+                align-center finish-status="success">
+        <el-step v-for="s in handling.order" :key="s" :title="stateLabel(s)" />
+      </el-steps>
+      <el-timeline v-if="handling.history.length"
+                   style="margin-top:16px; max-height:250px; overflow-y:auto; padding-left:2px">
+        <el-timeline-item v-for="h in handling.history" :key="h.id"
+                          :timestamp="`${fmtTime(h.created_at)} · ${h.operator}`"
+                          :type="h.source === 'system' ? 'info' : 'primary'">
+          <b>{{ h.from_label }} → {{ h.to_label }}</b>
+          <span class="text-muted">（{{ actionLabel(h.action) }}{{ h.source === 'system' ? ' · 系统自动' : '' }}）</span>
+          <div v-if="h.reason" class="text-muted" style="margin-top:2px">{{ h.reason }}</div>
+        </el-timeline-item>
+      </el-timeline>
+      <div v-else class="text-muted" style="margin-top:10px">暂无状态变更记录</div>
     </el-card>
 
     <el-row :gutter="14">
@@ -132,7 +248,7 @@
 
         <el-card ref="metricCard" shadow="never" class="panel">
           <div class="panel-title">
-            <el-icon><TrendCharts /></el-icon> 指标趋势（告警时刻前后窗口）
+            <el-icon><TrendCharts /></el-icon> 指标趋势（{{ isPreview ? '告警前 5 分钟' : '告警时刻前后窗口' }}）
           </div>
           <template v-if="series.length">
             <div class="series-chips">
@@ -164,6 +280,7 @@
         <el-card shadow="never" class="panel">
           <div class="panel-title">
             <el-icon><Tickets /></el-icon> 关联日志
+            <span v-if="isPreview" class="text-muted" style="margin-left:6px">（告警前 1 小时）</span>
             <el-tag v-for="p in logPlatforms" :key="p.provider" size="small" effect="plain" style="margin-left:6px">
               {{ p.provider }} ×{{ p.count }}
             </el-tag>
@@ -247,6 +364,47 @@
           <el-empty v-else description="尚未生成分析报告，点击右上角「立即分析」" :image-size="70" />
         </el-card>
 
+        <el-card shadow="never" class="panel" v-loading="kbLoading">
+          <div class="panel-title">
+            <el-icon><Collection /></el-icon> 相似历史事件
+            <el-tag v-if="kbMatches.length" size="small" type="success" effect="plain"
+                    style="margin-left:6px">匹配 {{ kbMatches.length }} 条</el-tag>
+            <el-tag v-else-if="!kbLoading" size="small" type="info" effect="plain"
+                    style="margin-left:6px">无匹配</el-tag>
+          </div>
+          <template v-if="kbMatches.length">
+            <div v-for="m in kbMatches" :key="m.kb_id" class="kb-match-item"
+                 @click="$router.push('/kb')">
+              <div class="kb-match-head">
+                <el-tag size="small" :type="kbSourceTag(m.source_type)" effect="plain">
+                  {{ kbSourceLabel(m.source_type) }}
+                </el-tag>
+                <b class="kb-match-title">{{ m.title }}</b>
+                <el-progress :percentage="m.similarity" :stroke-width="8"
+                             :show-text="false" class="kb-match-sim"
+                             :color="m.similarity >= 60 ? '#f56c6c' : '#409eff'" />
+                <span class="kb-match-sim-text">{{ m.similarity }}%</span>
+              </div>
+              <div v-if="m.root_cause" class="kb-match-line">
+                历史根因：{{ m.root_cause }}
+              </div>
+              <div v-if="m.outcome" class="kb-match-line kb-outcome">
+                最终处理结果：{{ m.outcome }}
+              </div>
+              <div v-if="m.resolution_steps?.length" class="kb-match-line text-muted">
+                历史处置：{{ m.resolution_steps.join(' → ') }}
+              </div>
+            </div>
+            <div class="text-muted" style="font-size:12px; margin-top:6px">
+              相似知识已在 AI 分析时自动注入参考；<el-link type="primary"
+                :underline="false" @click="$router.push('/kb')">到知识库管理</el-link>
+            </div>
+          </template>
+          <el-empty v-else-if="!kbLoading"
+                    description="知识库中未匹配到相似历史事件（可在工作台-知识库同步来源）"
+                    :image-size="55" />
+        </el-card>
+
         <el-card shadow="never" class="panel">
           <div class="panel-title"><el-icon><Promotion /></el-icon> 通知投递记录</div>
           <el-timeline v-if="notifications.length">
@@ -285,18 +443,20 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import {
-  ArrowLeft, Coin, Cpu, Download, MagicStick, Monitor, Promotion, Search, Tickets, TrendCharts, WarningFilled,
+  ArrowLeft, Bottom, Collection, Coin, Cpu, Download, MagicStick, Monitor, OfficeBuilding, Operation, Promotion, Search, Tickets, TrendCharts, WarningFilled,
 } from '@element-plus/icons-vue'
 import api from '../../utils/api'
 import EChart from '../../components/EChart.vue'
 import { alertTag, analysisTag, fmtTime, severityTag } from '../../utils/format'
 import { useThemeStore } from '../../stores/theme'
 import { useAgentStore } from '../../stores/agent'
+import { useAuthStore } from '../../stores/auth'
 
 const route = useRoute()
 const router = useRouter()
+const auth = useAuthStore()
 const theme = useThemeStore()
 const agentStore = useAgentStore()
 
@@ -313,6 +473,48 @@ const vmwareLoading = ref(false)
 const assetItems = ref([])
 const assetLoading = ref(false)
 
+// 业务影响 + 知识库相似事件
+const impact = reactive({
+  matched: false, reason: '', host_ci: null, chain: [],
+  affected_business_systems: [], owners: [], maintenance: [], missing_links: [],
+  computed_ms: 0,
+})
+const impactLoading = ref(false)
+const kbMatches = ref([])
+const kbLoading = ref(false)
+
+function kbSourceLabel(t) {
+  return { ai_report: 'AI 报告', review: '人工复盘', runbook: 'Runbook', pattern: '告警模式', manual: '手动录入' }[t] || t
+}
+function kbSourceTag(t) {
+  return { ai_report: 'primary', review: 'success', runbook: 'warning', pattern: 'info', manual: '' }[t] || 'info'
+}
+
+async function loadImpact() {
+  impactLoading.value = true
+  try {
+    const { data } = await api.get(`/alerts/${route.params.id}/impact`)
+    Object.assign(impact, data)
+  } catch {
+    impact.matched = false
+    impact.reason = '业务影响计算失败'
+  } finally {
+    impactLoading.value = false
+  }
+}
+
+async function loadKbMatch() {
+  kbLoading.value = true
+  try {
+    const { data } = await api.get(`/alerts/${route.params.id}/kb-match`)
+    kbMatches.value = data.matches || []
+  } catch {
+    kbMatches.value = []
+  } finally {
+    kbLoading.value = false
+  }
+}
+
 const visibleSeries = ref([])
 const activeEvidence = ref(-1)
 const notifyVisible = ref(false)
@@ -320,13 +522,87 @@ const notifyChannels = ref([])
 const pushing = ref(false)
 let pollTimer = null
 
+// 处理状态机：接入 → 认领 → 分析 → 处置 → 恢复 → 复盘
+const handling = reactive({
+  state: 'new', state_label: '已接入', claimed_by: '',
+  review_note: '', order: [], allowed_actions: [], history: [],
+})
+const stateStep = computed(() => {
+  const idx = handling.order.indexOf(handling.state)
+  return idx < 0 ? handling.order.length : idx
+})
+const STATE_LABELS = {
+  new: '已接入', claimed: '已认领', analyzed: '已分析', handling: '处置中',
+  resolved: '已恢复', reviewed: '已复盘', ignored: '已忽略',
+}
+const ACTION_LABELS = {
+  claim: '认领', release: '放弃认领', ignore: '确认忽略', review: '复盘',
+  analysis_success: 'AI 分析完成', remediation: '生成处置计划',
+  recovered: '告警恢复', manual_resolve: '手动关闭', reopened: '告警重新触发',
+}
+function stateLabel(s) {
+  return STATE_LABELS[s] || s
+}
+function actionLabel(a) {
+  return ACTION_LABELS[a] || a
+}
+
+async function loadState() {
+  try {
+    const { data } = await api.get(`/alerts/${route.params.id}/state`)
+    Object.assign(handling, data)
+  } catch {
+    // 本地无记录的告警（仅存在于 Zabbix）没有状态机，保持默认
+  }
+}
+
+async function doStateAction(act) {
+  let reason = ''
+  try {
+    if (act.action === 'review') {
+      const { value } = await ElMessageBox.prompt(
+        '请填写复盘记录（根因、处理过程与改进措施，至少 5 个字，将记入留痕）：',
+        '告警复盘',
+        {
+          inputType: 'textarea', inputPlaceholder: '根因：…；处理：…；改进：…',
+          inputValidator: (v) => (v || '').trim().length >= 5 || '复盘记录至少 5 个字',
+          confirmButtonText: '提交复盘',
+        })
+      reason = value.trim()
+    } else if (act.action === 'release') {
+      const { value } = await ElMessageBox.prompt(
+        '放弃认领原因（将记入留痕）：', '放弃认领',
+        { inputPlaceholder: '例如：交接给白班值班' })
+      reason = (value || '').trim()
+    } else {
+      await ElMessageBox.confirm(`确认${act.label}该告警？`, act.label, { type: 'warning' })
+    }
+  } catch {
+    return // 用户取消
+  }
+  try {
+    const { data } = await api.post(`/alerts/${route.params.id}/state`,
+                                    { action: act.action, reason })
+    Object.assign(handling, data)
+    Object.assign(alert, { handling_state: data.state, claimed_by: data.claimed_by })
+    ElMessage.success(`已${act.label}`)
+  } catch (e) {
+    ElMessage.error(e.response?.data?.message || '操作失败')
+  }
+}
+
 const result = computed(() => report.value?.result || {})
-const metricCtx = computed(() => report.value?.metric_context || {})
+const preview = ref(null)
+const isPreview = computed(() => !report.value && !!preview.value)
+const metricCtx = computed(() =>
+  report.value?.metric_context || preview.value?.metric_context || {})
 const series = computed(() => metricCtx.value.series || [])
 const logs = computed(() =>
-  (report.value?.log_context?.logs || []).map((l, i) => ({ ...l, _idx: i }))
+  (report.value?.log_context?.logs || preview.value?.log_context?.logs || [])
+    .map((l, i) => ({ ...l, _idx: i }))
 )
-const logPlatforms = computed(() => report.value?.log_context?.platforms || [])
+const logPlatforms = computed(() =>
+  report.value?.log_context?.platforms || preview.value?.log_context?.platforms || [])
 const seriesStats = computed(() =>
   series.value.filter((s) => visibleSeries.value.includes(s.item_id))
 )
@@ -394,8 +670,21 @@ async function loadDetail() {
     report.value = data.report
     notifications.value = data.notifications
     visibleSeries.value = (data.report?.metric_context?.series || []).slice(0, 5).map((s) => s.item_id)
+    if (!data.report) loadPreview()
+    loadState()
   } finally {
     loading.value = false
+  }
+}
+
+// 无 AI 报告时拉取实时证据预览（指标近 5 分钟 / 日志近 1 小时）
+async function loadPreview() {
+  try {
+    const { data } = await api.get(`/alerts/${route.params.id}/preview`)
+    preview.value = data
+    visibleSeries.value = (data.metric_context?.series || []).slice(0, 5).map((s) => s.item_id)
+  } catch {
+    preview.value = null
   }
 }
 
@@ -480,7 +769,10 @@ function startPolling() {
   pollTimer = setInterval(async () => {
     try {
       await loadDetail()
-      if (['success', 'failed'].includes(alert.analysis_status)) stopPolling()
+      if (['success', 'failed'].includes(alert.analysis_status)) {
+        stopPolling()
+        loadState() // 分析完成后刷新处理状态（系统自动推进）
+      }
     } catch (e) {
       // 单次轮询失败不致命；连续错误由定时器在下次继续，页面离开时 unmount 清理
     }
@@ -560,7 +852,7 @@ function locate(ev) {
 onMounted(async () => {
   await Promise.all([loadDetail(), loadChannels(), agentStore.load().catch(() => {})])
   if (alert.analysis_status === 'processing') startPolling()
-  await Promise.all([loadVmware(), loadAsset()])
+  await Promise.all([loadVmware(), loadAsset(), loadImpact(), loadKbMatch()])
 })
 
 // 同一路由组件内切换告警时重新加载，避免展示上一条告警的数据
@@ -576,9 +868,15 @@ watch(() => route.params.id, async (id) => {
   vmware.vm = null
   vmware.reason = ''
   assetItems.value = []
+  kbMatches.value = []
+  Object.assign(impact, {
+    matched: false, reason: '', host_ci: null, chain: [],
+    affected_business_systems: [], owners: [], maintenance: [], missing_links: [],
+    computed_ms: 0,
+  })
   await loadDetail()
   if (alert.analysis_status === 'processing') startPolling()
-  await Promise.all([loadVmware(), loadAsset()])
+  await Promise.all([loadVmware(), loadAsset(), loadImpact(), loadKbMatch()])
 })
 onBeforeUnmount(stopPolling)
 </script>
@@ -679,6 +977,125 @@ onBeforeUnmount(stopPolling)
 .notify-resp {
   font-size: 12px;
   word-break: break-all;
+}
+/* ---------- 业务影响 ---------- */
+.impact-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 26px;
+  margin-bottom: 6px;
+}
+.impact-cell {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.impact-label {
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+}
+.impact-tag {
+  margin-right: 2px;
+}
+.impact-chain {
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: var(--el-fill-color-lighter);
+  border-radius: 8px;
+}
+.chain-layer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.chain-depth {
+  flex-shrink: 0;
+  width: 30px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--el-text-color-placeholder);
+}
+.chain-nodes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.chain-node {
+  padding: 6px 10px;
+  border: 1px solid var(--el-border-color);
+  border-radius: 6px;
+  background: var(--el-bg-color);
+  min-width: 170px;
+}
+.chain-node.chain-root {
+  border-color: var(--el-color-danger);
+}
+.chain-node-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+.chain-node-meta {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  margin-top: 2px;
+}
+.chain-arrow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 0 3px 30px;
+  font-size: 12px;
+  color: var(--el-color-danger);
+}
+.missing-link {
+  font-size: 12px;
+  line-height: 1.7;
+}
+/* ---------- 相似历史事件 ---------- */
+.kb-match-item {
+  padding: 8px 10px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 6px;
+  margin-bottom: 8px;
+  cursor: pointer;
+  transition: border-color 0.2s;
+}
+.kb-match-item:hover {
+  border-color: var(--el-color-primary);
+}
+.kb-match-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.kb-match-title {
+  flex-shrink: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kb-match-sim {
+  margin-left: auto;
+  width: 70px;
+  flex-shrink: 0;
+}
+.kb-match-sim-text {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  width: 42px;
+  text-align: right;
+}
+.kb-match-line {
+  font-size: 12px;
+  color: var(--el-text-color-regular);
+  margin-top: 4px;
+  line-height: 1.6;
+}
+.kb-outcome {
+  color: var(--el-color-success);
 }
 @media (max-width: 768px) {
   .alert-head-actions {

@@ -65,7 +65,7 @@ async def test_openobserve(monkeypatch, q):
     rows = await client.query(q)
     assert rows[0]["ts"] == 1700000000
     assert rows[0]["host"] == "web01"
-    assert rows[0]["level"] == "error"
+    assert rows[0]["level"] == "错误"
     assert rows[0]["message"] == "connection refused"
     assert rows[0]["source"] == "nginx"
     method, url, body = fake.calls[0]
@@ -81,12 +81,58 @@ async def test_openobserve(monkeypatch, q):
     assert fake.last_headers["Authorization"].startswith("Basic ")
 
 
+async def test_openobserve_field_fallbacks(monkeypatch):
+    """不同采集器字段差异下级别/内容不丢失，且不再出现空级别（"-"）。"""
+    import httpx
+    payload = {"hits": [
+        # OTel filelog：消息在 body，无级别字段 → 按消息关键字推断
+        {"_timestamp": 1700000000123456,
+         "body": "getaddrinfo error: Name or service not known",
+         "host_name": "kingbase01"},
+        # systemd journal：消息在 body_message，级别在 body_priority（syslog 3 = 错误）
+        {"_timestamp": 1700000001123456, "body_message": "Failed to start service",
+         "body_priority": "3", "body__hostname": "jump01"},
+        # 没有任何级别线索 → 兜底为「信息」
+        {"_timestamp": 1700000002123456, "body": "job started", "host_name": "app01"},
+    ]}
+    monkeypatch.setattr(httpx, "AsyncClient", _FakeHTTP(payload))
+    client = OpenObserveClient({"url": "http://o2:5080", "stream": "linux"})
+    rows = await client.query(LogQuery(1700000000, 1700003600, limit=10))
+    assert [r["level"] for r in rows] == ["错误", "错误", "信息"]
+    assert rows[0]["message"].startswith("getaddrinfo error")
+    assert rows[1]["host"] == "jump01"
+    assert all(r["level"] for r in rows)
+
+
 def test_openobserve_escapes_quotes():
     client = OpenObserveClient({"url": "http://o2:5080"})
     sql = client._build_sql(LogQuery(1700000000, 1700003600,
                                      keywords=["O'Brien"], host="a'b"))
     assert "'O''Brien'" in sql
     assert "\"host\" = 'a''b'" in sql
+
+
+def test_openobserve_multi_host_filter():
+    """多选主机：同一维度内 OR，SQL 中生成括号分组。"""
+    client = OpenObserveClient({"url": "http://o2:5080", "stream": "app"})
+    sql = client._build_sql(LogQuery(1700000000, 1700003600, hosts=["web01", "web02"]))
+    assert '("host" = \'web01\' OR "host" = \'web02\')' in sql
+
+
+def test_filter_rows_multi_level_union():
+    """多选级别取并集，未选中的级别被过滤。"""
+    from app.integrations.logs.base import LogPlatformClient
+    rows = [
+        {"level": "错误", "source": "app"},
+        {"level": "警告", "source": "app"},
+        {"level": "信息", "source": "app"},
+    ]
+    client = LogPlatformClient({})
+    out = client._filter_rows(rows, LogQuery(0, 1, levels=["错误", "警告"]))
+    assert [r["level"] for r in out] == ["错误", "警告"]
+    # 单选 level 仍然兼容
+    out = client._filter_rows(rows, LogQuery(0, 1, level="信息"))
+    assert [r["level"] for r in out] == ["信息"]
 
 
 def test_openobserve_rejects_unsafe_identifier():

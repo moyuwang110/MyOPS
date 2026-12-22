@@ -10,6 +10,8 @@ RUN npm run build
 
 # ---- 运行阶段：Nginx 静态托管 + /api 反代 ----
 FROM nginx:stable-alpine
+# 官方 entrypoint 的 IPv6 检查脚本会执行 apk manifest，受限网络下会阻塞容器启动
+RUN rm -f /docker-entrypoint.d/10-listen-on-ipv6-by-default.sh
 COPY --from=build /build/dist /usr/share/nginx/html
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 EXPOSE 80

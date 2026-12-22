@@ -6,26 +6,33 @@
 """
 from __future__ import annotations
 
+import time
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_permission
 from app.core.database import get_db
 from app.core.exceptions import BizError
+from app.core.timeutil import to_epoch
+from app.integrations.logs.log_helpers import split_keywords
 from app.models.constants import ANALYSIS_PROCESSING, SEVERITY_NUM_TO_LABEL
 from app.services import (
     alert_noise_service,
     alert_service,
     analysis_service,
+    log_service,
+    metric_service,
     notify_service,
     report_service,
     vmware_service,
     zabbix_service,
 )
 from app.services.analysis_queue import submit_analysis
+from app.services import alert_state_service
+from app.services.config_service import get_system_setting
 
 router = APIRouter(prefix="/alerts", tags=["alerts"],
                    dependencies=[Depends(get_current_user)])
@@ -170,13 +177,75 @@ def _local_to_detail(local: Any, report: Any, notifications: list) -> dict:
         "report": report_service.serialize_report(report) if report else None,
         "notifications": notifications,
         "hosts": [],  # 本地记录没有 hosts 字段，前端按需使用
+        "handling_state": local.handling_state or "new",
+        "claimed_by": local.claimed_by or "",
+    }
+
+
+# 预览窗口：无 AI 报告时默认实时预览 —— 指标近 5 分钟、日志近 1 小时
+PREVIEW_METRIC_MINUTES = 5
+PREVIEW_LOG_SECONDS = 3600
+
+
+@router.get("/{event_id}/preview",
+            summary="无 AI 报告时的证据预览（告警前5分钟指标 / 告警前1小时日志）")
+async def alert_preview(event_id: str, db: AsyncSession = Depends(get_db)) -> dict:
+    host = ""
+    center_ts = 0
+    local = await alert_service.find_alert(db, event_id)
+    if local is not None:
+        host = local.host or ""
+        if local.occurred_at:
+            center_ts = int(to_epoch(local.occurred_at))
+    else:
+        # 本地无记录时从 Zabbix 未恢复问题中补主机与时间（与详情接口的兜底一致）
+        try:
+            client = await zabbix_service.get_zabbix_client(db, require_enabled=True)
+            problems = await client.current_problems(limit=200)
+            for p in problems:
+                if str(p.get("event_id") or p.get("objectid")) == str(event_id):
+                    host = (p.get("hosts") or [{}])[0].get("host") or ""
+                    center_ts = int(p.get("clock") or 0)
+                    break
+        except BizError:
+            pass
+    if not host:
+        raise BizError("告警不存在或已恢复", code="not_found", http_status=404)
+
+    # 窗口锚定告警出现时刻，取出现之前的数据
+    now = int(time.time())
+    if center_ts <= 0 or center_ts > now:
+        center_ts = now
+    metric_ctx: dict[str, Any] = {
+        "host": host, "host_id": "",
+        "window": {"start": center_ts - PREVIEW_METRIC_MINUTES * 60, "end": center_ts},
+        "available": False, "series": [],
+    }
+    try:
+        client = await zabbix_service.get_zabbix_client(db, require_enabled=True)
+        metric_ctx = await metric_service.collect_metric_context(
+            client, host, center_ts, PREVIEW_METRIC_MINUTES, 0)
+    except Exception as exc:  # noqa: BLE001
+        metric_ctx["reason"] = f"指标查询失败: {exc}"
+
+    setting = await get_system_setting(db)
+    log_ctx = await log_service.collect_alert_logs(
+        db, host=host, start_ts=center_ts - PREVIEW_LOG_SECONDS, end_ts=center_ts,
+        keywords=split_keywords(setting.log_keywords))
+    return {
+        "metric_context": metric_ctx,
+        "log_context": log_ctx,
+        "window": {"metric_minutes": PREVIEW_METRIC_MINUTES,
+                   "log_minutes": PREVIEW_LOG_SECONDS // 60,
+                   "anchor": center_ts},
     }
 
 
 @router.post("/{event_id}/analyze", summary="基于 Zabbix eventid 触发 AI 分析")
 async def analyze(event_id: str,
                   agent_id: int | None = Query(default=None, description="指定 Agent id"),
-                  db: AsyncSession = Depends(get_db)) -> dict:
+                  db: AsyncSession = Depends(get_db),
+                  _perm=Depends(require_permission("analysis.run"))) -> dict:
     # 先查找本地告警，不存在则按 eventid 创建一条以便绑定报告
     local = await alert_service.find_alert(db, event_id)
     if local is None:
@@ -214,19 +283,79 @@ async def analyze(event_id: str,
     return {"ok": True, "alert_id": local.id, "analysis_status": "queued"}
 
 
-@router.post("/{event_id}/acknowledge", summary="确认（忽略）告警")
-async def acknowledge(event_id: str, db: AsyncSession = Depends(get_db)) -> dict:
+# ---------- 告警处理状态机（接入→认领→分析→处置→恢复→复盘） ----------
+
+
+class StateActionIn(BaseModel):
+    action: str
+    reason: str = ""
+
+
+async def _load_local_alert(db: AsyncSession, event_id: str):
+    local = await alert_service.find_alert(db, event_id)
+    if local is None:
+        raise BizError("告警不存在", code="not_found", http_status=404)
+    return local
+
+
+@router.get("/{event_id}/state", summary="处理状态（状态机进度 + 变更历史）")
+async def alert_state(event_id: str, db: AsyncSession = Depends(get_db)) -> dict:
+    local = await _load_local_alert(db, event_id)
+    return await alert_state_service.serialize_state(db, local)
+
+
+@router.post("/{event_id}/state", summary="执行处理操作（认领/放弃认领/忽略/复盘）")
+async def alert_state_action(event_id: str, body: StateActionIn,
+                             user: str = Depends(get_current_user),
+                             db: AsyncSession = Depends(get_db),
+                             _perm=Depends(require_permission("alert.acknowledge"))) -> dict:
+    local = await _load_local_alert(db, event_id)
     try:
-        alert = await alert_service.acknowledge_alert(db, event_id)
+        alert = await alert_state_service.apply_user_action(
+            db, local, body.action, user, body.reason)
+    except BizError:
+        raise
+    return await alert_state_service.serialize_state(db, alert)
+
+
+# ---------- 知识库匹配 & 业务影响 ----------
+
+
+@router.get("/{event_id}/kb-match", summary="相似历史事件匹配（知识库）")
+async def alert_kb_match(event_id: str, db: AsyncSession = Depends(get_db)) -> dict:
+    local = await _load_local_alert(db, event_id)
+    from app.services import kb_service
+    matches = await kb_service.match_for_alert(db, local)
+    return {"event_id": event_id, "matches": matches}
+
+
+@router.get("/{event_id}/impact", summary="业务影响分析（受影响业务/依赖链路/责任人/维护窗口）")
+async def alert_impact(event_id: str, db: AsyncSession = Depends(get_db)) -> dict:
+    from app.services import biz_impact_service
+    local = await _load_local_alert(db, event_id)
+    return await biz_impact_service.compute_impact(
+        db, host=local.host or "", host_ip=local.host_ip or "",
+        suppress_reason=local.suppress_reason or "",
+    )
+
+
+@router.post("/{event_id}/acknowledge", summary="确认（忽略）告警")
+async def acknowledge(event_id: str, user: str = Depends(get_current_user),
+                      db: AsyncSession = Depends(get_db),
+                      _perm=Depends(require_permission("alert.acknowledge"))) -> dict:
+    try:
+        alert = await alert_service.acknowledge_alert(db, event_id, operator=user)
     except KeyError:
         raise BizError("告警不存在", code="not_found", http_status=404)
     return {"ok": True, "event_id": alert.event_id, "acknowledged": True}
 
 
 @router.post("/{event_id}/resolve", summary="手动关闭告警（标记已恢复）")
-async def resolve(event_id: str, db: AsyncSession = Depends(get_db)) -> dict:
+async def resolve(event_id: str, user: str = Depends(get_current_user),
+                  db: AsyncSession = Depends(get_db),
+                  _perm=Depends(require_permission("alert.close"))) -> dict:
     try:
-        alert = await alert_service.resolve_alert(db, event_id)
+        alert = await alert_service.resolve_alert(db, event_id, operator=user)
     except KeyError:
         raise BizError("告警不存在", code="not_found", http_status=404)
     return {"ok": True, "event_id": alert.event_id, "status": alert.status}
@@ -237,7 +366,8 @@ class BatchAcknowledgeIn(BaseModel):
 
 
 @router.post("/acknowledge-batch", summary="批量确认（忽略）告警")
-async def acknowledge_batch(payload: BatchAcknowledgeIn, db: AsyncSession = Depends(get_db)) -> dict:
+async def acknowledge_batch(payload: BatchAcknowledgeIn, db: AsyncSession = Depends(get_db),
+                            _perm=Depends(require_permission("alert.acknowledge"))) -> dict:
     if not payload.event_ids:
         raise BizError("event_ids 不能为空", code="bad_request", http_status=400)
     result = await alert_service.acknowledge_alerts_batch(db, payload.event_ids)

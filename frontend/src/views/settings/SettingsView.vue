@@ -1,6 +1,8 @@
 <template>
   <div class="page-container">
     <h2 class="page-title">系统配置</h2>
+    <el-alert v-if="!canEditConfig" type="warning" :closable="false" style="margin-bottom:12px"
+              title="当前角色仅可查看配置，无修改权限。" />
     <el-card shadow="never">
       <el-tabs v-model="activeTab" @tab-change="onTabChange">
         <!-- Zabbix -->
@@ -308,23 +310,100 @@
             </el-form-item>
           </el-form>
         </el-tab-pane>
+
+        <!-- AD 域认证 -->
+        <el-tab-pane label="AD 域认证" name="ad">
+          <el-alert type="info" :closable="false" style="margin-bottom:12px"
+                    title="启用后：本地密码校验失败会自动尝试 AD 域认证；域账号首次登录按默认角色自动建号，可在「用户与权限」中调整。域控不可用时本地账号仍可登录。" />
+          <el-form :model="forms.auth.ad" label-width="130px" class="cfg-form" v-loading="loading">
+            <el-form-item label="域控地址">
+              <el-input v-model="forms.auth.ad.server_url"
+                        placeholder="ldaps://10.0.0.5:636（加密）或 ldap://10.0.0.5:389" />
+            </el-form-item>
+            <el-form-item label="域名">
+              <el-input v-model="forms.auth.ad.domain" placeholder="hdks.cn（无服务账号时用 用户名@域名 校验）" />
+            </el-form-item>
+            <el-form-item label="Base DN">
+              <el-input v-model="forms.auth.ad.base_dn" placeholder="dc=hdks,dc=cn" />
+            </el-form-item>
+            <el-form-item label="服务账号 DN">
+              <el-input v-model="forms.auth.ad.bind_dn" placeholder="可选：CN=svc-itops,CN=Users,DC=hdks,DC=cn" />
+              <div class="text-muted" style="line-height:1.5;margin-top:4px">
+                也支持 DN 模板：cn={},ou=vpn,dc=hdks,dc=cn（{} 或 {username} 用登录账号替换，此时无需服务账号密码）
+              </div>
+            </el-form-item>
+            <el-form-item label="服务账号密码">
+              <el-input v-model="forms.auth.ad.bind_password" type="password" show-password
+                        placeholder="仅服务账号模式需要；DN 模板模式可留空" />
+            </el-form-item>
+            <el-form-item label="用户过滤器">
+              <el-input v-model="forms.auth.ad.user_filter" />
+            </el-form-item>
+            <el-form-item label="新账号默认角色">
+              <el-select v-model="forms.auth.ad.default_role" style="width:220px">
+                <el-option label="运维工程师（ops）" value="ops" />
+                <el-option label="只读访客（guest）" value="guest" />
+                <el-option label="管理员（admin）" value="admin" />
+              </el-select>
+              <span class="text-muted" style="margin-left:10px">仅首次自动建号时使用</span>
+            </el-form-item>
+            <el-form-item label="自动创建账号">
+              <el-switch v-model="forms.auth.ad.auto_create" />
+              <span class="text-muted" style="margin-left:10px">关闭后域账号需先在「用户与权限」建号</span>
+            </el-form-item>
+            <el-form-item label="连接超时（秒）">
+              <el-input-number v-model="forms.auth.ad.timeout" :min="2" :max="30" />
+            </el-form-item>
+            <el-form-item label="启用">
+              <el-switch v-model="forms.auth.ad.enabled" />
+            </el-form-item>
+            <el-form-item>
+              <el-button type="primary" :loading="saving" @click="save('auth', 'ad')">保存</el-button>
+              <el-button :loading="adTesting" @click="openAdTest">测试域账号</el-button>
+              <el-tag v-if="adTestResult" :type="adTestResult.ok ? 'success' : 'danger'"
+                      style="margin-left:10px">
+                {{ adTestResult.message }}
+              </el-tag>
+            </el-form-item>
+          </el-form>
+        </el-tab-pane>
       </el-tabs>
     </el-card>
+
+    <el-dialog v-model="adTestOpen" title="测试 AD 域账号" width="420px">
+      <el-alert type="info" :closable="false" style="margin-bottom:12px"
+                title="将先保存当前配置，再用该域账号做一次真实绑定校验。" />
+      <el-form :model="adTestForm" label-width="80px">
+        <el-form-item label="域账号">
+          <el-input v-model="adTestForm.username" placeholder="sAMAccountName，如 zhangsan" />
+        </el-form-item>
+        <el-form-item label="密码">
+          <el-input v-model="adTestForm.password" type="password" show-password />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="adTestOpen = false">关闭</el-button>
+        <el-button type="primary" :loading="adTesting" @click="submitAdTest">开始测试</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import api from '../../utils/api'
 import { SEVERITY_LABELS } from '../../utils/format'
+import { useAuthStore } from '../../stores/auth'
 
 const route = useRoute()
 const router = useRouter()
+const auth = useAuthStore()
 
-const TABS = ['zabbix', 'llm', 'logs', 'vmware', 'notify', 'system']
+const TABS = ['zabbix', 'llm', 'logs', 'vmware', 'notify', 'system', 'ad']
+const canEditConfig = computed(() => auth.has('config.edit'))
 const activeTab = ref(TABS.includes(route.params.tab) ? route.params.tab : 'zabbix')
 
 watch(() => route.params.tab, (t) => {
@@ -365,9 +444,16 @@ const forms = reactive({
   vmware: {
     vcenter: { host: '', port: 443, username: '', password: '', verify_ssl: false, enabled: false },
   },
+  auth: {
+    ad: {
+      server_url: '', domain: '', base_dn: '', bind_dn: '', bind_password: '',
+      user_filter: '(&(objectClass=user)(sAMAccountName={username}))',
+      default_role: 'ops', auto_create: true, timeout: 5, enabled: false,
+    },
+  },
 })
 
-const ids = reactive({ zabbix: null, llm: {}, logs: {}, notify: {}, vmware: {} })
+const ids = reactive({ zabbix: null, llm: {}, logs: {}, notify: {}, vmware: {}, auth: {} })
 const testResults = reactive({})
 const o2Streams = ref([])
 const enabledNotifyChannels = ref([])
@@ -398,6 +484,34 @@ const saving = ref(false)
 const testing = ref(false)
 const loadingStreams = ref(false)
 
+// AD 域认证测试
+const adTestOpen = ref(false)
+const adTesting = ref(false)
+const adTestForm = reactive({ username: '', password: '' })
+const adTestResult = ref(null)
+
+function openAdTest() {
+  adTesting.value = false
+  adTestOpen.value = true
+}
+
+async function submitAdTest() {
+  if (!adTestForm.username || !adTestForm.password) {
+    ElMessage.warning('请输入域账号与密码')
+    return
+  }
+  adTesting.value = true
+  try {
+    // 先保存当前配置，确保测试使用最新域控地址
+    await save('auth', 'ad', true)
+    const { data } = await api.post('/configs/ad/test', adTestForm)
+    adTestResult.value = data
+    if (data.ok) ElMessage.success('域认证成功')
+  } finally {
+    adTesting.value = false
+  }
+}
+
 function resultOf(type, provider) {
   const key = provider ? `${type}:${provider}` : type
   return testResults[key]
@@ -410,6 +524,7 @@ const SENSITIVE = {
   logs: { openobserve: ['password'] },
   notify: ['webhook_url', 'secret'],
   vmware: ['password'],
+  auth: ['bind_password'],
 }
 
 function buildSettings(type, provider) {
@@ -449,6 +564,9 @@ async function loadAll() {
       } else if (row.type === 'vmware' && forms.vmware[row.provider]) {
         ids.vmware[row.provider] = row.id
         Object.assign(forms.vmware[row.provider], { ...row.settings, enabled: row.enabled })
+      } else if (row.type === 'auth' && forms.auth[row.provider]) {
+        ids.auth[row.provider] = row.id
+        Object.assign(forms.auth[row.provider], { ...row.settings, enabled: row.enabled })
       }
     }
     enabledNotifyChannels.value = data.filter((r) => r.type === 'notify_channel' && r.enabled)
@@ -484,11 +602,13 @@ async function save(type, provider, silent = false) {
           type: type === 'logs' ? 'log_platform'
             : type === 'notify' ? 'notify_channel'
             : type === 'vmware' ? 'vmware'
+            : type === 'auth' ? 'auth'
             : 'llm',
           provider,
           name: type === 'llm' ? forms.llm[provider].name
             : type === 'logs' ? logProviders.find((p) => p.key === provider).label
             : type === 'notify' ? notifyProviders.find((p) => p.key === provider).label
+            : type === 'auth' ? 'AD 域认证'
             : 'vCenter Server',
           settings: buildSettings(type, provider),
           enabled: forms[type][provider].enabled,

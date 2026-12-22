@@ -36,8 +36,17 @@ PING_TIMEOUT = 1.0
 TCP_TIMEOUT = 0.8
 # 并发探测数
 SCAN_CONCURRENCY = 32
-# 常用 TCP 端口：用于在 ICMP 被禁时仍能探测主机存活
-DEFAULT_TCP_PORTS = [80, 443, 22, 3389, 445, 8080]
+# 端口探测并发数（禁 PING 时依赖端口探测，需更高并发保证扫描时长可控）
+PORT_CONCURRENCY = 96
+# 常用 TCP 端口：用于在 ICMP 被禁时快速判定主机存活
+COMMON_TCP_PORTS = [80, 443, 22, 3389, 445, 8080]
+# 扩展端口：覆盖只开放非标端口的服务器/网络设备，避免禁 PING 主机漏检
+EXTENDED_TCP_PORTS = [
+    21, 23, 25, 53, 110, 111, 135, 139, 143, 389, 465, 587, 631,
+    636, 873, 993, 995, 1080, 1433, 1521, 1723, 2049, 2181, 2375,
+    3000, 3306, 5432, 5672, 5900, 5985, 6379, 7001, 8000, 8443,
+    8888, 9000, 9090, 9200, 11211, 27017,
+]
 
 
 def _is_private_cidr(cidr: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network:
@@ -90,36 +99,62 @@ async def _tcp_probe(ip: str, port: int) -> tuple[bool, float]:
         return False, 0.0
 
 
-async def _probe_host(ip: str) -> dict:
-    """综合探测主机：ping + TCP 多端口探测。
+async def _probe_ports(ip: str, ports: list[int],
+                       sem: asyncio.Semaphore | None = None) -> tuple[list[int], float | None]:
+    """并发探测一组 TCP 端口，返回 (开放端口列表, 首个成功响应毫秒)。"""
+    async def _one(port: int):
+        if sem is not None:
+            async with sem:
+                ok, ms = await _tcp_probe(ip, port)
+        else:
+            ok, ms = await _tcp_probe(ip, port)
+        return port, ok, ms
 
-    存活主机返回 open_ports（开放端口列表）和 response_ms（响应毫秒数），
-    以便前端 tooltip 展示端口开放情况与响应延迟。
-    """
-    # 1) ping 探测
-    ping_ok, ping_ms = await _ping_host(ip)
-
-    # 2) 无论 ping 是否成功，都尝试 TCP 常用端口（收集开放端口）
+    results = await asyncio.gather(*[_one(p) for p in ports], return_exceptions=True)
     open_ports: list[int] = []
-    tcp_response_ms: float | None = None
-    for port in DEFAULT_TCP_PORTS:
-        ok, ms = await _tcp_probe(ip, port)
+    first_ms: float | None = None
+    for item in results:
+        if isinstance(item, BaseException):
+            continue
+        port, ok, ms = item
         if ok:
             open_ports.append(port)
-            if tcp_response_ms is None:
-                tcp_response_ms = ms
+            if first_ms is None:
+                first_ms = ms
+    return sorted(open_ports), first_ms
 
-    if ping_ok or open_ports:
-        # 优先使用 ping 的响应时间，回退到 TCP 响应时间
-        response_ms = ping_ms if ping_ms is not None else tcp_response_ms
-        source = "icmp" if ping_ok else f"tcp/{open_ports[0]}"
-        return {
-            "alive": True,
-            "source": source,
-            "response_ms": response_ms,
-            "open_ports": sorted(open_ports),
-        }
-    return {"alive": False, "source": "", "response_ms": None, "open_ports": []}
+
+async def _probe_host(ip: str, arp_mac: str = "",
+                      port_sem: asyncio.Semaphore | None = None) -> dict:
+    """多手段存活探测：ICMP → 常用端口 → 扩展端口 → ARP 表。
+
+    禁用 ICMP 的主机通过 TCP 端口或 ARP 记录判定存活，避免漏检。
+    """
+    ping_ok, ping_ms = await _ping_host(ip)
+
+    open_ports, tcp_ms = await _probe_ports(ip, COMMON_TCP_PORTS, port_sem)
+    if not open_ports:
+        # 常用端口全关时扩大端口范围，覆盖只开放非标端口的禁 PING 主机
+        open_ports, tcp_ms = await _probe_ports(ip, EXTENDED_TCP_PORTS, port_sem)
+
+    if ping_ok:
+        source = "icmp"
+    elif open_ports:
+        source = f"tcp/{open_ports[0]}"
+    elif arp_mac:
+        # 同二层网段：ARP 表存在 MAC 即说明主机在线（即使禁 PING 且无开放端口）
+        source = "arp"
+    else:
+        return {"alive": False, "source": "", "response_ms": None,
+                "open_ports": [], "arp_mac": ""}
+
+    return {
+        "alive": True,
+        "source": source,
+        "response_ms": ping_ms if ping_ms is not None else tcp_ms,
+        "open_ports": open_ports,
+        "arp_mac": arp_mac,
+    }
 
 
 def _resolve_hostname(ip: str) -> str:
@@ -168,32 +203,55 @@ async def scan_addresses(cidr: str) -> dict:
     logger.info("开始地址扫描：%s（%d 个地址）", cidr, len(all_ips))
 
     sem = asyncio.Semaphore(SCAN_CONCURRENCY)
+    port_sem = asyncio.Semaphore(PORT_CONCURRENCY)
+    # 扫描前的 ARP 表：禁 PING 但与网关同网段的主机可据此判定在线
+    arp_before = _read_arp_table()
 
     async def _probe(ip: str) -> tuple[str, dict]:
         async with sem:
-            return ip, await _probe_host(ip)
+            return ip, await _probe_host(ip, arp_before.get(ip, ""), port_sem)
 
-    results = await asyncio.gather(*[_probe(ip) for ip in all_ips])
-    probe_map: dict[str, dict] = dict(results)
+    raw_results = await asyncio.gather(*[_probe(ip) for ip in all_ips],
+                                       return_exceptions=True)
+    probe_map: dict[str, dict] = {}
+    for item in raw_results:
+        if isinstance(item, BaseException):
+            logger.warning("地址探测异常：%s", item)
+            continue
+        probe_map[item[0]] = item[1]
 
     # 扫描后从 ARP 表补充 MAC
     arp = _read_arp_table()
 
     addresses: list[dict] = []
     for ip in all_ips:
-        probe = probe_map[ip]
+        probe = probe_map.get(ip)
         mac = arp.get(ip, "")
-        hostname = _resolve_hostname(ip) if probe["alive"] else ""
+        if probe is None:
+            # 探测过程异常：标记未知，避免误判为空闲造成「检测失败」
+            addresses.append({
+                "ip": ip, "status": "unknown", "mac": mac, "hostname": "",
+                "response_ms": None, "open_ports": [], "source": "",
+                "discovered_at": "", "note": "probe-error",
+            })
+            continue
+        mac = mac or probe.get("arp_mac") or ""
+        alive = bool(probe["alive"])
+        if not alive and mac:
+            # 扫描后 ARP 表新增的 MAC 同样说明主机在线
+            alive = True
+            probe = {**probe, "source": "arp"}
+        hostname = _resolve_hostname(ip) if alive else ""
         addresses.append({
             "ip": ip,
-            "status": "used" if probe["alive"] else "free",
+            "status": "used" if alive else "free",
             "mac": mac,
             "hostname": hostname,
             "response_ms": probe["response_ms"],
             "open_ports": probe["open_ports"],
             "source": probe["source"],
-            "discovered_at": scanned_at if probe["alive"] else "",
-            "note": "" if probe["alive"] else "no-response",
+            "discovered_at": scanned_at if alive else "",
+            "note": "" if alive else "no-response",
         })
 
     # 冲突检测：IP 对应多 MAC 或 MAC 对应多 IP 均标记为 conflict

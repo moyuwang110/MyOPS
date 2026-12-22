@@ -41,6 +41,19 @@
         </template>
       </el-table-column>
       <el-table-column prop="title" label="问题描述" min-width="260" show-overflow-tooltip />
+      <el-table-column label="处理状态" width="100" align="center">
+        <template #default="{ row }">
+          <el-tooltip v-if="row.claimed_by" :content="`处理人：${row.claimed_by}`"
+                      placement="top">
+            <el-tag size="small" :type="handlingTag(row.handling_state).type" effect="plain">
+              {{ handlingTag(row.handling_state).label }}
+            </el-tag>
+          </el-tooltip>
+          <el-tag v-else size="small" :type="handlingTag(row.handling_state).type" effect="plain">
+            {{ handlingTag(row.handling_state).label }}
+          </el-tag>
+        </template>
+      </el-table-column>
       <el-table-column label="级别" width="92">
         <template #default="{ row }">
           <el-tag :type="severityTag(row.severity)" size="small">{{ row.severity || '未分级' }}</el-tag>
@@ -101,6 +114,21 @@ import { Check, Refresh, RefreshRight, Search } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
 import api from '../utils/api'
 import { fmtTime, severityTag, SEVERITY_OPTIONS } from '../utils/format'
+
+// 处理状态机标签（与后端 alert_state_service STATE_META 对应）
+const HANDLING_TAG = {
+  new: { label: '已接入', type: 'info' },
+  claimed: { label: '已认领', type: 'primary' },
+  analyzed: { label: '已分析', type: 'primary' },
+  handling: { label: '处置中', type: 'warning' },
+  resolved: { label: '已恢复', type: 'success' },
+  reviewed: { label: '已复盘', type: 'success' },
+  ignored: { label: '已忽略', type: 'info' },
+}
+
+function handlingTag(state) {
+  return HANDLING_TAG[state] || { label: state || '已接入', type: 'info' }
+}
 
 const props = defineProps({
   status: { type: String, default: 'problem' },

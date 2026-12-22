@@ -70,6 +70,27 @@ def _settings(**kw):
 
 
 @pytest.mark.asyncio
+async def test_sync_skips_low_severity(db_session, fake_zabbix, monkeypatch):
+    """Zabbix 同步只保留「一般严重」及以上，低级别问题不入库。"""
+    from app.services import config_service
+    monkeypatch.setattr(
+        config_service, "get_system_setting",
+        _async_return(_settings()),
+    )
+    fake_zabbix([
+        _problem("evt-info", title="仅信息", severity="1", objectid="trig-info"),
+        _problem("evt-warn", title="仅警告", severity="2", objectid="trig-warn"),
+        _problem("evt-avg", title="一般严重问题", severity="3", objectid="trig-avg"),
+        _problem("evt-high", title="严重问题", severity="4", objectid="trig-high"),
+    ])
+    result = await alert_sync_service.sync_zabbix_alerts(db_session)
+    assert result["created"] == 2
+    rows = (await db_session.execute(select(Alert))).scalars().all()
+    severities = sorted(a.severity for a in rows)
+    assert severities == ["一般严重", "严重"]
+
+
+@pytest.mark.asyncio
 async def test_sync_applies_dedup(db_session, fake_zabbix, monkeypatch):
     """相同指纹的多条 problem 只入库一条，其余被降噪合并。"""
     from app.services import config_service

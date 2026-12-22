@@ -88,8 +88,8 @@
             </el-table-column>
             <el-table-column label="风险" width="80">
               <template #default="{ row }">
-                <el-tag size="small" :type="row.risk === 'low' ? 'success' : 'warning'" effect="plain">
-                  {{ row.risk === 'low' ? '低' : '中' }}
+                <el-tag size="small" :type="riskTag(row.risk).type" effect="plain">
+                  {{ riskTag(row.risk).label }}
                 </el-tag>
               </template>
             </el-table-column>
@@ -123,10 +123,13 @@
             </el-table-column>
             <el-table-column label="风险" width="72">
               <template #default="{ row }">
-                <el-tag size="small" :type="row.risk === 'low' ? 'success' : 'warning'" effect="plain">
-                  {{ row.risk === 'low' ? '低' : '中' }}
+                <el-tag size="small" :type="riskTag(row.risk).type" effect="plain">
+                  {{ riskTag(row.risk).label }}
                 </el-tag>
               </template>
+            </el-table-column>
+            <el-table-column label="原因" width="130" show-overflow-tooltip>
+              <template #default="{ row }">{{ (row.params && row.params.reason) || '-' }}</template>
             </el-table-column>
             <el-table-column label="状态" width="90">
               <template #default="{ row }">
@@ -145,10 +148,11 @@
             <el-table-column label="操作" width="130" fixed="right">
               <template #default="{ row }">
                 <template v-if="row.status === 'pending'">
-                  <el-button link type="danger" :loading="executingId === row.id" @click="executePlan(row)">
+                  <el-button v-if="auth.has('remediation.execute') && (row.risk !== 'high' || auth.has('remediation.execute_high'))"
+                             link type="danger" :loading="executingId === row.id" @click="executePlan(row)">
                     确认执行
                   </el-button>
-                  <el-button link @click="cancelPlan(row)">取消</el-button>
+                  <el-button v-if="auth.has('remediation.plan')" link @click="cancelPlan(row)">取消</el-button>
                 </template>
                 <span v-else class="text-muted">{{ row.executed_by || '-' }}</span>
               </template>
@@ -172,9 +176,11 @@ import { ArrowLeft, Download, Promotion } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '../../utils/api'
 import { fmtTime, severityTag } from '../../utils/format'
+import { useAuthStore } from '../../stores/auth'
 
 const route = useRoute()
 const router = useRouter()
+const auth = useAuthStore()
 const report = ref(null)
 const loading = ref(false)
 const tab = ref('structured')
@@ -196,6 +202,16 @@ const STATUS_MAP = {
 
 function statusTag(status) {
   return STATUS_MAP[status] || { label: status || '-', type: 'info' }
+}
+
+const RISK_TAG_MAP = {
+  low: { label: '低', type: 'success' },
+  medium: { label: '中', type: 'warning' },
+  high: { label: '高', type: 'danger' },
+}
+
+function riskTag(risk) {
+  return RISK_TAG_MAP[risk] || { label: risk || '-', type: 'info' }
 }
 
 function resultText(row) {
@@ -235,15 +251,30 @@ async function loadPlans() {
 }
 
 async function createPlan(rb) {
-  await ElMessageBox.confirm(
-    `基于 Runbook「${rb.name}」生成执行计划？生成后仍需再次确认才会真正执行。`,
-    '生成执行计划',
-    { type: 'warning' },
-  )
+  let reason = ''
+  if (rb.require_reason) {
+    const { value } = await ElMessageBox.prompt(
+      `「${rb.name}」为${rb.risk_label}（冷却 ${rb.cooldown_minutes} 分钟），请填写执行原因（将记入审计）：`,
+      '生成执行计划',
+      {
+        inputPlaceholder: '例如：AI 建议重启服务恢复进程，已确认业务影响',
+        inputValidator: (v) => (v || '').trim().length >= 2 || '请填写至少 2 个字的执行原因',
+        type: 'warning',
+      },
+    )
+    reason = value.trim()
+  } else {
+    await ElMessageBox.confirm(
+      `基于 Runbook「${rb.name}」生成执行计划？生成后仍需再次确认才会真正执行。`,
+      '生成执行计划',
+      { type: 'warning' },
+    )
+  }
   const { data } = await api.post('/remediations/plans', {
     alert_id: alertId.value,
     report_id: Number(route.params.id),
     runbook_id: rb.id,
+    reason,
   })
   const warns = (data.precheck || []).filter((c) => !c.ok)
   if (warns.length) {
@@ -256,14 +287,32 @@ async function createPlan(rb) {
 
 async function executePlan(row) {
   const hosts = (row.targets || []).map((t) => t.host).join('、') || '-'
-  await ElMessageBox.confirm(
-    `即将在主机「${hosts}」上执行 Zabbix 脚本「${row.zabbix_script}」。\n风险等级：${row.risk === 'low' ? '低' : '中'}，请确认业务影响可接受。`,
-    '确认执行处置',
-    { type: 'warning', confirmButtonText: '确认执行', confirmButtonClass: 'el-button--danger' },
-  )
+  let confirmText = ''
+  if (row.require_confirm_word) {
+    const { value } = await ElMessageBox.prompt(
+      `「${row.runbook_name}」为${row.risk_label}（冷却 ${row.cooldown_minutes} 分钟），将执行 Zabbix 脚本「${row.zabbix_script}」。\n` +
+      `请输入确认词 ${row.runbook_id} 以继续：`,
+      '高危操作确认',
+      {
+        inputPlaceholder: row.runbook_id,
+        inputValidator: (v) => (v || '').trim() === row.runbook_id || `确认词不正确，需输入 ${row.runbook_id}`,
+        type: 'error',
+        confirmButtonText: '确认执行',
+        confirmButtonClass: 'el-button--danger',
+      },
+    )
+    confirmText = value.trim()
+  } else {
+    await ElMessageBox.confirm(
+      `即将在主机「${hosts}」上执行 Zabbix 脚本「${row.zabbix_script}」。\n风险等级：${riskTag(row.risk).label}，请确认业务影响可接受。`,
+      '确认执行处置',
+      { type: 'warning', confirmButtonText: '确认执行', confirmButtonClass: 'el-button--danger' },
+    )
+  }
   executingId.value = row.id
   try {
-    const { data } = await api.post(`/remediations/plans/${row.id}/execute`)
+    const { data } = await api.post(`/remediations/plans/${row.id}/execute`,
+                                    { confirm_text: confirmText })
     if (data.status === 'success') {
       ElMessage.success('处置执行成功')
     } else {

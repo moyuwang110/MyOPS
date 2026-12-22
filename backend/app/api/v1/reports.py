@@ -9,13 +9,13 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_permission
 from app.core.database import get_db
 from app.core.exceptions import BizError
 from app.core.timeutil import to_naive_utc
 from app.models.alert import Alert
 from app.models.report import Report
-from app.services import alert_service, notify_service, report_service
+from app.services import alert_service, notify_service, report_service, script_service
 
 router = APIRouter(prefix="/reports", tags=["reports"],
                    dependencies=[Depends(get_current_user)])
@@ -91,7 +91,11 @@ async def report_detail(report_id: int, db: AsyncSession = Depends(get_db)) -> d
 
 
 @router.get("/{report_id}/export", summary="导出 Markdown 报告")
-async def export_report(report_id: int, db: AsyncSession = Depends(get_db)) -> Response:
+async def export_report(
+    report_id: int,
+    db: AsyncSession = Depends(get_db),
+    _user=Depends(require_permission("report.export")),
+) -> Response:
     report = await report_service.get_report(db, report_id)
     if report is None:
         raise BizError("报告不存在", code="not_found", http_status=404)
@@ -108,6 +112,7 @@ async def notify_report(
     report_id: int,
     body: NotifyRequest,
     db: AsyncSession = Depends(get_db),
+    _user=Depends(require_permission("alert.notify")),
 ) -> dict:
     report = await report_service.get_report(db, report_id)
     if report is None:
@@ -121,8 +126,24 @@ async def notify_report(
     return {"ok": True, "results": results}
 
 
+@router.post("/{report_id}/scripts", summary="生成检查/修复脚本")
+async def generate_report_scripts(report_id: int,
+                                  db: AsyncSession = Depends(get_db)) -> dict:
+    report = await report_service.get_report(db, report_id)
+    if report is None:
+        raise BizError("报告不存在", code="not_found", http_status=404)
+    alert = await db.get(Alert, report.alert_id)
+    data = await script_service.generate_scripts(db, report, alert)
+    data["report_id"] = report.id
+    return data
+
+
 @router.delete("/{report_id}", summary="删除分析报告")
-async def delete_report(report_id: int, db: AsyncSession = Depends(get_db)) -> dict:
+async def delete_report(
+    report_id: int,
+    db: AsyncSession = Depends(get_db),
+    _user=Depends(require_permission("config.edit")),
+) -> dict:
     ok = await report_service.delete_report(db, report_id)
     if not ok:
         raise BizError("报告不存在", code="not_found", http_status=404)

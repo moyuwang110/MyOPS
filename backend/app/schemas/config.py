@@ -6,6 +6,7 @@ from typing import Any
 from pydantic import BaseModel, Field, field_validator
 
 from app.models.constants import (
+    AD_PROVIDER,
     CONFIG_TYPES,
     LLM_PROVIDERS,
     LOG_PROVIDERS,
@@ -33,7 +34,8 @@ class ConfigUpsert(BaseModel):
     @field_validator("provider")
     @classmethod
     def _provider_valid(cls, v: str) -> str:
-        allowed = {"zabbix"} | LLM_PROVIDERS | LOG_PROVIDERS | NOTIFY_PROVIDERS | VMWARE_PROVIDERS
+        allowed = ({"zabbix", AD_PROVIDER} | LLM_PROVIDERS | LOG_PROVIDERS
+                   | NOTIFY_PROVIDERS | VMWARE_PROVIDERS)
         if v not in allowed:
             raise ValueError(f"非法供应商: {v}")
         return v

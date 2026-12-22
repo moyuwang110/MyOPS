@@ -28,6 +28,7 @@ def _fmt_ts(ts: int) -> str:
 
 def build_analysis_messages(alert: dict[str, Any], metric_ctx: dict[str, Any],
                             log_ctx: dict[str, Any],
+                            kb_matches: list[dict[str, Any]] | None = None,
                             system_prompt: str | None = None) -> list[dict[str, str]]:
     lines: list[str] = ["【告警信息】"]
     lines.append(f"- 主机：{alert.get('host') or '未知'}")
@@ -79,6 +80,12 @@ def build_analysis_messages(alert: dict[str, Any], metric_ctx: dict[str, Any],
             )
         lines.append(f"无日志证据（{reason}）。")
 
+    # 知识库相似历史事件（有匹配时才注入，引导模型参考历史经验）
+    kb_lines = kb_context(kb_matches or [])
+    if kb_lines:
+        lines.append("")
+        lines.extend(kb_lines)
+
     lines.append(
         "\n请按系统消息约定的 JSON 结构输出根因分析结果。"
     )
@@ -86,6 +93,26 @@ def build_analysis_messages(alert: dict[str, Any], metric_ctx: dict[str, Any],
         {"role": "system", "content": system_prompt or SYSTEM_PROMPT},
         {"role": "user", "content": "\n".join(lines)},
     ]
+
+
+def kb_context(matched: list[dict[str, Any]]) -> list[str]:
+    """相似历史事件知识段。"""
+    if not matched:
+        return []
+    lines = ["【相似历史事件（知识库匹配）】以下为知识库中检索到的相似历史事件及其处理结果，请结合历史经验分析："]
+    for i, m in enumerate(matched[:5], 1):
+        src = m.get("source_type") or ""
+        title = str(m.get("title") or "")
+        sim = m.get("similarity")
+        lines.append(f"{i}. [{src}] {title}" + (f"（相似度 {sim}%）" if sim is not None else ""))
+        if m.get("root_cause"):
+            lines.append(f"   历史根因：{str(m['root_cause'])[:300]}")
+        if m.get("outcome"):
+            lines.append(f"   最终处理结果：{str(m['outcome'])[:300]}")
+        steps = m.get("resolution_steps") or []
+        if steps:
+            lines.append("   历史处置步骤：" + " → ".join(str(x)[:80] for x in steps[:3]))
+    return lines
 
 
 REPAIR_PROMPT = (

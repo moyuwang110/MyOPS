@@ -51,6 +51,18 @@ async def receive_zabbix(
         logger.warning("告警报文解析失败: %s; 原始报文: %s", exc, payload)
         raise BizError(str(exc), code="bad_payload", http_status=400) from exc
 
+    # 仅接收「一般严重」及以上（Zabbix severity >= 3）的告警
+    if not alert_service.is_sync_severity(parsed["severity"]):
+        logger.info("忽略低级别告警：severity=%s event_id=%s",
+                    parsed["severity"], parsed["event_id"])
+        return {
+            "ok": True,
+            "ignored": True,
+            "reason": "级别低于「一般严重」，不同步",
+            "event_id": parsed["event_id"],
+            "severity": parsed["severity"],
+        }
+
     # 读取系统设置，执行降噪评估
     from app.services.config_service import get_system_setting
     setting = await get_system_setting(db)

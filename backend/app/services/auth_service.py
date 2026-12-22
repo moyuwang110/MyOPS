@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,12 +21,17 @@ async def get_user_by_username(db: AsyncSession, username: str) -> User | None:
 
 async def verify_user_credentials(db: AsyncSession, username: str,
                                   password: str) -> User | None:
-    """校验用户名/密码，返回用户对象或 None。"""
+    """校验用户名/密码，返回用户对象或 None（禁用账号同样视为校验失败）。"""
     user = await get_user_by_username(db, username)
     if user is None:
         return None
     if not verify_password(password, user.password_hash):
         return None
+    if not user.enabled:
+        return None
+    user.last_login_at = datetime.utcnow()
+    await db.commit()
+    await db.refresh(user)
     return user
 
 
@@ -37,6 +43,8 @@ async def seed_admin_user(db: AsyncSession) -> bool:
     user = User(
         username=settings.admin_username,
         password_hash=hash_password(settings.admin_password),
+        role="super_admin",
+        display_name="系统管理员",
         avatar=None,
     )
     db.add(user)

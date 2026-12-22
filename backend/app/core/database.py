@@ -94,6 +94,14 @@ async def init_models() -> None:
 # 字段补齐清单：键为"表.列"，值为目标列类型（与模型定义保持同步）。
 # 仅覆盖"新增字段"场景（additive migration），不做 drop/rename。
 _PG_COLUMN_DDL = {
+    # 多用户与 RBAC
+    # 存量用户升级后默认给超级管理员，避免升级即失去权限
+    "users.role": "VARCHAR(32) DEFAULT 'super_admin'",
+    "users.auth_source": "VARCHAR(16) DEFAULT 'local'",
+    "users.enabled": "BOOLEAN DEFAULT TRUE",
+    "users.display_name": "VARCHAR(64) DEFAULT ''",
+    "users.email": "VARCHAR(128) DEFAULT ''",
+    "users.last_login_at": "TIMESTAMP",
     "reports.agent_id": "INTEGER",
     "reports.agent_name": "VARCHAR(64)",
     "alerts.acknowledged": "BOOLEAN DEFAULT FALSE",
@@ -104,6 +112,12 @@ _PG_COLUMN_DDL = {
     "alerts.suppress_reason": "VARCHAR(128) DEFAULT ''",
     "alerts.correlation_group_id": "VARCHAR(64) DEFAULT ''",
     "alerts.host_ip": "VARCHAR(64) DEFAULT ''",
+    # 告警处理状态机
+    "alerts.handling_state": "VARCHAR(24) DEFAULT 'new'",
+    "alerts.claimed_by": "VARCHAR(64) DEFAULT ''",
+    "alerts.review_note": "TEXT DEFAULT ''",
+    "alerts.reviewed_by": "VARCHAR(64) DEFAULT ''",
+    "alerts.reviewed_at": "TIMESTAMP",
     # 系统设置降噪配置
     "system_settings.dedup_enabled": "BOOLEAN DEFAULT TRUE",
     "system_settings.dedup_window_minutes": "INTEGER DEFAULT 5",

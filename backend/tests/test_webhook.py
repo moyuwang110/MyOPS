@@ -54,6 +54,27 @@ async def test_dedup_and_recovery(client, auth_headers):
         assert alert.severity == "严重"  # 数字级别映射
 
 
+async def test_low_severity_ignored(client, auth_headers):
+    """仅同步「一般严重」及以上：警告/信息/未分类不入库。"""
+    await _disable_auto(client, auth_headers)
+    url = "/api/v1/webhooks/zabbix"
+    h = {"X-Webhook-Token": TOKEN}
+    for eid, sev in (("EVT-LOW-1", "1"), ("EVT-LOW-2", "2")):
+        r = await client.post(url, json={**PROBLEM, "event_id": eid, "severity": sev},
+                              headers=h)
+        assert r.status_code == 200
+        assert r.json()["ignored"] is True
+    async with AsyncSessionLocal() as db:
+        count = (await db.execute(
+            select(func.count(Alert.id)).where(Alert.event_id.in_(["EVT-LOW-1", "EVT-LOW-2"]))
+        )).scalar_one()
+        assert count == 0
+    # 一般严重（3）正常入库
+    r = await client.post(url, json={**PROBLEM, "event_id": "EVT-AVG-1", "severity": "3"},
+                          headers=h)
+    assert r.status_code == 200 and r.json()["dedup"] == "created"
+
+
 async def test_token_required(client, auth_headers):
     await _disable_auto(client, auth_headers)
     # 无 token

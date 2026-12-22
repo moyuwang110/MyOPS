@@ -14,7 +14,7 @@ from openpyxl.utils import get_column_letter
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_permission
 from app.core.database import get_db
 from app.services import asset_service, asset_sync_service
 
@@ -116,18 +116,21 @@ async def list_types(db: AsyncSession = Depends(get_db)) -> list[dict]:
 
 @router.post("/types", summary="新建自定义 CI 类型")
 async def create_type(payload: TypeIn, db: AsyncSession = Depends(get_db),
-                      user: str = Depends(get_current_user)) -> dict:
+                      user: str = Depends(get_current_user),
+                      _perm=Depends(require_permission("asset.edit"))) -> dict:
     return await asset_service.create_type(db, payload.model_dump(), operator=user)
 
 
 @router.put("/types/{type_id}", summary="更新 CI 类型")
 async def update_type(type_id: int, payload: TypeUpdateIn,
-                      db: AsyncSession = Depends(get_db)) -> dict:
+                      db: AsyncSession = Depends(get_db),
+                      _perm=Depends(require_permission("asset.edit"))) -> dict:
     return await asset_service.update_type(db, type_id, payload.model_dump(exclude_unset=True))
 
 
 @router.delete("/types/{type_id}", summary="删除自定义 CI 类型")
-async def delete_type(type_id: int, db: AsyncSession = Depends(get_db)) -> dict:
+async def delete_type(type_id: int, db: AsyncSession = Depends(get_db),
+                      _perm=Depends(require_permission("asset.edit"))) -> dict:
     await asset_service.delete_type(db, type_id)
     return {"ok": True}
 
@@ -139,19 +142,22 @@ async def list_attributes(type_id: int, db: AsyncSession = Depends(get_db)) -> l
 
 @router.post("/types/{type_id}/attributes", summary="新增属性定义")
 async def create_attribute(type_id: int, payload: AttributeIn,
-                           db: AsyncSession = Depends(get_db)) -> dict:
+                           db: AsyncSession = Depends(get_db),
+                           _perm=Depends(require_permission("asset.edit"))) -> dict:
     return await asset_service.create_attribute(db, type_id, payload.model_dump())
 
 
 @router.put("/attributes/{attr_id}", summary="更新属性定义")
 async def update_attribute(attr_id: int, payload: AttributeUpdateIn,
-                           db: AsyncSession = Depends(get_db)) -> dict:
+                           db: AsyncSession = Depends(get_db),
+                           _perm=Depends(require_permission("asset.edit"))) -> dict:
     return await asset_service.update_attribute(
         db, attr_id, payload.model_dump(exclude_unset=True))
 
 
 @router.delete("/attributes/{attr_id}", summary="删除属性定义")
-async def delete_attribute(attr_id: int, db: AsyncSession = Depends(get_db)) -> dict:
+async def delete_attribute(attr_id: int, db: AsyncSession = Depends(get_db),
+                           _perm=Depends(require_permission("asset.edit"))) -> dict:
     await asset_service.delete_attribute(db, attr_id)
     return {"ok": True}
 
@@ -186,7 +192,8 @@ async def list_instances(
 
 @router.post("/instances", summary="新建 CI 实例")
 async def create_instance(payload: InstanceIn, db: AsyncSession = Depends(get_db),
-                          user: str = Depends(get_current_user)) -> dict:
+                          user: str = Depends(get_current_user),
+                          _perm=Depends(require_permission("asset.edit"))) -> dict:
     return await asset_service.create_instance(db, payload.model_dump(), operator=user)
 
 
@@ -205,27 +212,31 @@ async def get_instance(ci_id: int, db: AsyncSession = Depends(get_db)) -> dict:
 @router.put("/instances/{ci_id}", summary="更新 CI 实例")
 async def update_instance(ci_id: int, payload: InstanceUpdateIn,
                           db: AsyncSession = Depends(get_db),
-                          user: str = Depends(get_current_user)) -> dict:
+                          user: str = Depends(get_current_user),
+                          _perm=Depends(require_permission("asset.edit"))) -> dict:
     return await asset_service.update_instance(
         db, ci_id, payload.model_dump(exclude_unset=True), operator=user)
 
 
 @router.delete("/instances/{ci_id}", summary="删除 CI 实例（软删除）")
 async def delete_instance(ci_id: int, db: AsyncSession = Depends(get_db),
-                          user: str = Depends(get_current_user)) -> dict:
+                          user: str = Depends(get_current_user),
+                          _perm=Depends(require_permission("asset.edit"))) -> dict:
     await asset_service.delete_instance(db, ci_id, operator=user)
     return {"ok": True}
 
 
 @router.post("/instances/{ci_id}/restore", summary="恢复已删除的 CI 实例")
 async def restore_instance(ci_id: int, db: AsyncSession = Depends(get_db),
-                           user: str = Depends(get_current_user)) -> dict:
+                           user: str = Depends(get_current_user),
+                           _perm=Depends(require_permission("asset.edit"))) -> dict:
     return await asset_service.restore_instance(db, ci_id, operator=user)
 
 
 @router.post("/instances/bulk", summary="批量修改 CI 实例")
 async def bulk_update(payload: BulkUpdateIn, db: AsyncSession = Depends(get_db),
-                      user: str = Depends(get_current_user)) -> dict:
+                      user: str = Depends(get_current_user),
+                      _perm=Depends(require_permission("asset.edit"))) -> dict:
     data = payload.model_dump(exclude={"ids"})
     return await asset_service.bulk_update(db, payload.ids, data, operator=user)
 
@@ -389,7 +400,8 @@ def _excel_rows(body: bytes) -> list[dict]:
 @router.post("/import", summary="导入资产（CSV / Excel）")
 async def import_instances(request: Request, type_code: str = Query(...),
                            filename: str = "", db: AsyncSession = Depends(get_db),
-                           user: str = Depends(get_current_user)) -> dict:
+                           user: str = Depends(get_current_user),
+                           _perm=Depends(require_permission("asset.edit"))) -> dict:
     body = await request.body()
     if not body:
         raise HTTPException(status_code=400, detail="文件内容为空")
@@ -421,18 +433,21 @@ async def instance_relations(ci_id: int, db: AsyncSession = Depends(get_db)) -> 
 
 @router.post("/relations", summary="建立关系")
 async def create_relation(payload: RelationIn, db: AsyncSession = Depends(get_db),
-                          user: str = Depends(get_current_user)) -> dict:
+                          user: str = Depends(get_current_user),
+                          _perm=Depends(require_permission("asset.edit"))) -> dict:
     return await asset_service.create_relation(db, payload.model_dump(), operator=user)
 
 
 @router.delete("/relations/{rel_id}", summary="删除关系")
-async def delete_relation(rel_id: int, db: AsyncSession = Depends(get_db)) -> dict:
+async def delete_relation(rel_id: int, db: AsyncSession = Depends(get_db),
+                          _perm=Depends(require_permission("asset.edit"))) -> dict:
     await asset_service.delete_relation(db, rel_id)
     return {"ok": True}
 
 
 @router.post("/relations/{rel_id}/adopt", summary="推断关系转为人工确认")
-async def adopt_relation(rel_id: int, db: AsyncSession = Depends(get_db)) -> dict:
+async def adopt_relation(rel_id: int, db: AsyncSession = Depends(get_db),
+                         _perm=Depends(require_permission("asset.edit"))) -> dict:
     return await asset_service.adopt_relation(db, rel_id)
 
 
@@ -446,7 +461,8 @@ async def graph(root_id: int = Query(ge=1), depth: int = Query(default=1, ge=1, 
 
 
 @router.post("/sync", summary="立即执行资产自动发现同步")
-async def sync(source: str = "all", db: AsyncSession = Depends(get_db)) -> dict:
+async def sync(source: str = "all", db: AsyncSession = Depends(get_db),
+               _perm=Depends(require_permission("asset.edit"))) -> dict:
     return await asset_sync_service.sync_all(db, source=source)
 
 

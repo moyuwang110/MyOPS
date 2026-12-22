@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -62,4 +63,48 @@ async def get_current_user(
         raise BizError("登录令牌无效或已过期", code="unauthorized", http_status=401)
     if await is_token_revoked(db, jti):
         raise BizError("登录已退出，请重新登录", code="unauthorized", http_status=401)
+    # 账号被禁用后已有令牌立即失效
+    from app.models.auth import User
+    user = (await db.execute(
+        select(User).where(User.username == username)
+    )).scalar_one_or_none()
+    if user is None or not user.enabled:
+        raise BizError("账号不存在或已被禁用", code="forbidden", http_status=403)
+    # 缓存到请求上下文，避免同一次请求重复查用户
+    request.state.current_user = user
     return username
+
+
+async def get_current_user_obj(
+    request: Request,
+    username: str = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """返回当前登录用户的 ORM 对象（供权限校验与业务记录使用）。"""
+    cached = getattr(request.state, "current_user", None)
+    if cached is not None:
+        return cached
+    from app.models.auth import User
+    user = (await db.execute(
+        select(User).where(User.username == username)
+    )).scalar_one_or_none()
+    if user is None or not user.enabled:
+        raise BizError("账号不存在或已被禁用", code="forbidden", http_status=403)
+    request.state.current_user = user
+    return user
+
+
+def require_permission(perm: str):
+    """权限依赖工厂：require_permission("alert.notify")。"""
+    async def _checker(
+        user=Depends(get_current_user_obj),
+        db: AsyncSession = Depends(get_db),
+    ):
+        from app.services import rbac_service
+        if not await rbac_service.has_permission(db, user, perm):
+            raise BizError(
+                f"缺少权限：{rbac_service.permission_label(perm)}",
+                code="forbidden", http_status=403,
+            )
+        return user
+    return _checker

@@ -43,19 +43,53 @@ async def platform_streams(db: AsyncSession, provider: str = "openobserve") -> l
     return await client.list_streams()
 
 
+async def log_filters(db: AsyncSession, provider: str = "openobserve",
+                      hours: int = 24, stream: str = "") -> dict[str, list[str]]:
+    """获取日志筛选下拉选项：最近 N 小时出现过的主机名与来源（按频次倒序）。"""
+    from app.services.config_service import get_config_by_provider
+
+    row = await get_config_by_provider(db, CFG_LOG_PLATFORM, provider)
+    if row is None:
+        return {"hosts": [], "sources": []}
+    client = build_platform_client(row.provider, decrypt_settings(row))
+    if stream and stream != getattr(client, "stream", ""):
+        client.stream = client._identifier(stream, "stream") if hasattr(client, "_identifier") else stream
+    if not hasattr(client, "distinct_values"):
+        return {"hosts": [], "sources": []}
+    hosts: list[str] = []
+    sources: list[str] = []
+    try:
+        hosts = await client.distinct_values(client.host_field, hours=hours)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("获取主机名筛选选项失败: %s", exc)
+    try:
+        sources = await client.distinct_values(client.source_field, hours=hours)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("获取来源筛选选项失败: %s", exc)
+    return {"hosts": hosts, "sources": sources}
+
+
 async def query_logs(db: AsyncSession, platform: str, start_ts: int, end_ts: int,
                      keyword: str, host: str, limit: int,
                      keywords: list[str] | None = None,
-                     level: str = "", source: str = "") -> dict[str, Any]:
+                     level: str = "", source: str = "",
+                     stream: str = "",
+                     levels: list[str] | None = None,
+                     hosts: list[str] | None = None) -> dict[str, Any]:
     rows = await _enabled_platform_rows(db)
     target = next((r for r in rows if r.provider == platform), None)
     if target is None:
         raise ConfigMissingError(f"日志平台 {platform}（未配置或未启用）")
 
     client = build_platform_client(target.provider, decrypt_settings(target))
+    # 允许查询时指定 stream（覆盖配置的默认 stream）
+    if stream and stream != getattr(client, "stream", ""):
+        # 通过标识符白名单校验，防止 SQL 注入
+        client.stream = client._identifier(stream, "stream") if hasattr(client, "_identifier") else stream
     q = LogQuery(start_ts=start_ts, end_ts=end_ts, keyword=keyword or "",
                  host=host or "", level=level or "", source=source or "",
-                 limit=limit, keywords=keywords)
+                 limit=limit, keywords=keywords,
+                 levels=levels or [], hosts=hosts or [])
     logs = await client.query(q)
     return {
         "platform": platform,

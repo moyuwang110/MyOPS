@@ -1,4 +1,5 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { useAuthStore } from '../stores/auth'
 
 const routes = [
@@ -37,6 +38,12 @@ const routes = [
         meta: { title: 'AI 分析报告', group: '工作台', icon: 'Document' },
       },
       {
+        path: 'kb',
+        name: 'kb',
+        component: () => import('../views/kb/KnowledgeBaseView.vue'),
+        meta: { title: '运维知识库', group: '工作台', icon: 'Collection' },
+      },
+      {
         path: 'reports/:id',
         name: 'report-detail',
         component: () => import('../views/reports/ReportDetailView.vue'),
@@ -53,12 +60,21 @@ const routes = [
       { path: 'assets/changes', name: 'assets-changes', component: () => import('../views/assets/AssetChangeView.vue'), meta: { title: '变更记录', icon: 'Tickets' } },
       { path: 'cmdb', redirect: '/assets' },
       { path: 'logs', name: 'logs', component: () => import('../views/logs/LogQueryView.vue'), meta: { title: '日志查询', icon: 'Tickets' } },
+      { path: 'logs/analysis', name: 'log-analysis', component: () => import('../views/logs/LogAnalysisView.vue'), meta: { title: '日志分析', icon: 'DataAnalysis' } },
       { path: 'report-output', name: 'report-output', component: () => import('../views/ReportOutputView.vue'), meta: { title: '报表输出', icon: 'Printer' } },
       { path: 'report-output/runtime', name: 'report-runtime', component: () => import('../views/monitoring/RuntimeView.vue'), meta: { title: '服务器运行分析', icon: 'TrendCharts' } },
       { path: 'ipam', name: 'ipam', component: () => import('../views/ipam/IPAMView.vue'), meta: { title: 'IPAM 管理', icon: 'Connection' } },
       { path: 'toolbox', redirect: '/ipam' },
       { path: 'toolbox/scan', redirect: '/ipam' },
       { path: 'agents', name: 'agents', component: () => import('../views/settings/AgentsView.vue'), meta: { title: 'AI 分析 Agent', icon: 'MagicStick' } },
+      {
+        path: 'users',
+        name: 'users',
+        component: () => import('../views/UsersView.vue'),
+        meta: { title: '用户与权限', icon: 'UserFilled', perm: 'user.manage' },
+      },
+      // 兼容旧入口：设置页内的用户管理已独立为一级菜单
+      { path: 'settings/users', redirect: '/users' },
       {
         path: 'settings/:tab?',
         name: 'settings',
@@ -72,6 +88,7 @@ const routes = [
             { path: 'vmware', title: 'VMware vCenter' },
             { path: 'notify', title: '通知渠道' },
             { path: 'system', title: '分析参数' },
+            { path: 'ad', title: 'AD 域认证' },
           ],
         },
       },
@@ -85,7 +102,7 @@ const router = createRouter({
   routes,
 })
 
-router.beforeEach((to) => {
+router.beforeEach(async (to) => {
   const auth = useAuthStore()
   // token 由 httpOnly Cookie 管理，前端用 username 作为已登录的快速判断
   // （真正的鉴权由后端 Cookie 校验，401 时响应拦截器会跳转登录）
@@ -93,6 +110,20 @@ router.beforeEach((to) => {
     return { name: 'login', query: { redirect: to.fullPath } }
   }
   if (to.name === 'login' && auth.username) {
+    return { name: 'dashboard' }
+  }
+  // 刷新页面后角色/权限只在内存中，需要重新拉取（菜单与按钮按权限渲染）
+  if (auth.username && !auth.permissionsLoaded) {
+    try {
+      await auth.fetchProfile()
+    } catch (e) {
+      await auth.logout()
+      return { name: 'login', query: { redirect: to.fullPath } }
+    }
+  }
+  // 页面级权限拦截（例如普通用户直接输入 /users）
+  if (to.meta.perm && !auth.has(to.meta.perm)) {
+    ElMessage.warning('当前账号无权访问该页面')
     return { name: 'dashboard' }
   }
   return true

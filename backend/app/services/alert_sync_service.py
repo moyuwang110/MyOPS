@@ -71,6 +71,9 @@ async def sync_zabbix_alerts(db: AsyncSession) -> dict[str, int]:
             host_ip = ip_map.get(str(hosts[0].get("host_id") or ""), "")
 
         parsed = alert_service.problem_to_parsed(p, host_ip=host_ip)
+        if not alert_service.is_sync_severity(parsed["severity"]):
+            # 仅同步「一般严重」及以上，低级别告警直接跳过
+            continue
         eid = parsed["event_id"]
         if not eid:
             continue
@@ -85,6 +88,14 @@ async def sync_zabbix_alerts(db: AsyncSession) -> dict[str, int]:
             if existing.status == ALERT_RESOLVED:
                 existing.status = ALERT_PROBLEM
                 existing.recovered_at = None
+                # 处理状态机：告警重新触发，重置回「已接入」
+                try:
+                    from app.services import alert_state_service
+                    await alert_state_service.apply_system_event(
+                        db, existing, "reopened",
+                        reason="已恢复告警在 Zabbix 重新触发，处理状态重置")
+                except Exception:  # noqa: BLE001
+                    logger.exception("处理状态推进失败 alert_id=%s", existing.id)
             # 不覆盖已有分析状态与报告关联，仅更新展示字段
             if parsed["title"]:
                 existing.title = parsed["title"]
@@ -115,22 +126,29 @@ async def sync_zabbix_alerts(db: AsyncSession) -> dict[str, int]:
         await alert_service.ingest_alert(db, parsed, p, noise_result=noise_result)
         created += 1
 
-    # 标记不再活跃的告警为已恢复
+    # 标记不再活跃的告警为已恢复（先取实例以便写状态机日志）
+    resolved = 0
+    stale_stmt = select(Alert).where(Alert.status == ALERT_PROBLEM)
     if current_ids:
-        result = await db.execute(
+        stale_stmt = stale_stmt.where(~Alert.event_id.in_(current_ids))
+    stale_alerts = (await db.execute(stale_stmt)).scalars().all()
+    if stale_alerts:
+        await db.execute(
             update(Alert)
-            .where(Alert.status == ALERT_PROBLEM)
-            .where(~Alert.event_id.in_(current_ids))
+            .where(Alert.id.in_([a.id for a in stale_alerts]))
             .values(status=ALERT_RESOLVED, recovered_at=utcnow())
         )
-        resolved = result.rowcount or 0
-    else:
-        result = await db.execute(
-            update(Alert)
-            .where(Alert.status == ALERT_PROBLEM)
-            .values(status=ALERT_RESOLVED, recovered_at=utcnow())
-        )
-        resolved = result.rowcount or 0
+        resolved = len(stale_alerts)
+        # 处理状态机：同步发现告警已恢复
+        for a in stale_alerts:
+            a.status = ALERT_RESOLVED
+            a.recovered_at = utcnow()
+            try:
+                from app.services import alert_state_service
+                await alert_state_service.apply_system_event(
+                    db, a, "recovered", reason="Zabbix 同步：已不在当前问题列表")
+            except Exception:  # noqa: BLE001
+                logger.exception("处理状态推进失败 alert_id=%s", a.id)
 
     await db.commit()
     logger.info(
