@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 from sqlalchemy import select
@@ -40,6 +41,14 @@ CONF_HOSTNAME_MATCH = 0.5
 def _norm_hostname(value: str) -> str:
     """去掉域名后缀并转小写，用于主机名比对。"""
     return (value or "").split(".")[0].strip().lower()
+
+
+def _ips(value: Any) -> list[str]:
+    """属性里的 IP 可能是 "ip1 ip2" 形式（如 Oracle RAC 主 IP），拆成列表。"""
+    if not value:
+        return []
+    parts = [str(v) for v in value] if isinstance(value, list) else re.split(r"[\s,;，；]+", str(value))
+    return [p.strip() for p in parts if p.strip()]
 
 
 async def sync_zabbix(db: AsyncSession) -> dict[str, Any]:
@@ -165,8 +174,7 @@ async def infer_relations(db: AsyncSession) -> int:
     server_by_host: dict[str, CIInstance] = {}
     for s in servers:
         attrs = s.attributes or {}
-        ip = (attrs.get("primary_ip") or "").strip()
-        if ip:
+        for ip in _ips(attrs.get("primary_ip")):
             server_by_ip.setdefault(ip, s)
         host = _norm_hostname(attrs.get("hostname") or s.name)
         if host:
@@ -174,8 +182,7 @@ async def infer_relations(db: AsyncSession) -> int:
 
     vm_by_ip: dict[str, CIInstance] = {}
     for v in vms:
-        ip = str((v.attributes or {}).get("guest_ip") or "").strip()
-        if ip:
+        for ip in _ips((v.attributes or {}).get("guest_ip")):
             vm_by_ip.setdefault(ip, v)
 
     # 主机 IP 索引：服务器优先，其次虚拟机
@@ -219,25 +226,28 @@ async def infer_relations(db: AsyncSession) -> int:
 
     # 2) 公网端口映射 → 服务器/虚拟机（防火墙开放端口）
     for pm in by_code.get("port_mapping", []):
-        ip = str((pm.attributes or {}).get("vserver_ip") or "").strip()
-        target = vm_by_ip.get(ip) or server_by_ip.get(ip)
-        if target is not None:
-            add(pm, target, CI_REL_CONNECTED_TO, CONF_PORT_MAP, "按内网 IP 匹配端口映射")
+        for ip in _ips((pm.attributes or {}).get("vserver_ip")):
+            target = vm_by_ip.get(ip) or server_by_ip.get(ip)
+            if target is not None:
+                add(pm, target, CI_REL_CONNECTED_TO, CONF_PORT_MAP, "按内网 IP 匹配端口映射")
+                break
 
     # 3) 数据库 → 主机
     for ci in by_code.get(CI_TYPE_DATABASE, []):
-        ip = str((ci.attributes or {}).get("primary_ip") or "").strip()
-        host = host_by_ip.get(ip)
-        if host is not None:
-            add(ci, host, CI_REL_RUNS_ON, CONF_IP_RUNS_ON, "按主 IP 匹配宿主机")
+        for ip in _ips((ci.attributes or {}).get("primary_ip")):
+            host = host_by_ip.get(ip)
+            if host is not None:
+                add(ci, host, CI_REL_RUNS_ON, CONF_IP_RUNS_ON, "按主 IP 匹配宿主机")
+                break
 
     # 4) 应用 → 主机
     for ci in by_code.get(CI_TYPE_APP, []):
         attrs = ci.attributes or {}
-        ip = str(attrs.get("app_IP") or attrs.get("app_ip") or "").strip()
-        host = host_by_ip.get(ip)
-        if host is not None:
-            add(ci, host, CI_REL_RUNS_ON, CONF_APP_RUNS_ON, "按应用 IP 匹配宿主机")
+        for ip in _ips(attrs.get("app_IP") or attrs.get("app_ip")):
+            host = host_by_ip.get(ip)
+            if host is not None:
+                add(ci, host, CI_REL_RUNS_ON, CONF_APP_RUNS_ON, "按应用 IP 匹配宿主机")
+                break
 
     if added:
         await db.commit()
