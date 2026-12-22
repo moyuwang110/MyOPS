@@ -29,8 +29,9 @@ class FeishuChannel(NotifyChannel):
     def _card(self, view: dict) -> dict:
         md = render_markdown(view, max_len=20000)
         color = severity_color(view.get("severity", ""))
-        title = (f"{view.get('title') or 'Zabbix 告警'}"
-                 f"（{'已恢复' if view.get('status') == 'resolved' else '告警'}）")
+        status_label = "已恢复" if view.get("status") == "resolved" else "告警"
+        severity = view.get("severity") or ""
+        header_text = f"[{severity}·{status_label}] {view.get('title') or 'Zabbix 告警'}"
         elements = [
             {"tag": "div", "text": {"tag": "lark_md", "content": md}},
         ]
@@ -49,7 +50,7 @@ class FeishuChannel(NotifyChannel):
             "msg_type": "interactive",
             "card": {
                 "header": {
-                    "title": {"tag": "plain_text", "content": title[:120]},
+                    "title": {"tag": "plain_text", "content": header_text[:120]},
                     "template": "green" if view.get("status") == "resolved" else color,
                 },
                 "elements": elements,

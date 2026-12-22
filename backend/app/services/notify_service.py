@@ -21,13 +21,19 @@ logger = logging.getLogger(__name__)
 
 
 def alert_dict(alert: Alert) -> dict[str, Any]:
+    # 告警信息：标题 + 详情文本（detail_text 是 Zabbix 原始 description）
+    message = alert.title or ""
+    if alert.detail_text:
+        message = f"{message} — {alert.detail_text}" if message else alert.detail_text
     return {
         "id": alert.id,
         "title": alert.title,
         "host": alert.host,
+        "host_ip": alert.host_ip or "",
         "severity": alert.severity,
         "status": alert.status,
         "occurred_at": to_iso(alert.occurred_at) or "",
+        "message": message,
     }
 
 

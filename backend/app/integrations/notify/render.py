@@ -27,67 +27,67 @@ def _pick(result: dict[str, Any], key: str) -> list[Any]:
 
 def build_notify_view(alert_dict: dict[str, Any], result: dict[str, Any],
                       link: str) -> dict[str, Any]:
-    root_causes: list[str] = []
-    for item in _pick(result, "root_causes")[:3]:
-        if isinstance(item, dict):
-            cause = str(item.get("cause") or item.get("root_cause") or "").strip()
-            conf = item.get("confidence")
-            if cause:
-                root_causes.append(f"{cause}（置信度 {conf}）" if conf else cause)
-        elif item:
-            root_causes.append(str(item))
-
-    evidence: list[str] = []
-    for item in _pick(result, "evidence")[:4]:
-        if isinstance(item, dict):
-            summary = str(item.get("summary") or item.get("ref") or "").strip()
-            etype = item.get("type") or ""
-            if summary:
-                evidence.append(f"[{etype or '证据'}] {summary}")
-        elif item:
-            evidence.append(str(item))
-
+    # 修复建议：优先取 remediation 列表（支持 dict {step/action} 或纯字符串），
+    # 不足时兜底根因和影响描述，保证至少有一段可读文本
     remediation: list[str] = []
     for item in _pick(result, "remediation")[:5]:
-        text = str(item).strip() if not isinstance(item, dict) else str(
-            item.get("step") or item.get("action") or ""
-        ).strip()
+        text = (
+            str(item).strip()
+            if not isinstance(item, dict)
+            else str(item.get("step") or item.get("action") or "").strip()
+        )
         if text:
             remediation.append(text)
+
+    # 兜底：没有 remediation 时，用 root_causes 作为修复建议的起点说明
+    if not remediation:
+        for item in _pick(result, "root_causes")[:2]:
+            if isinstance(item, dict):
+                cause = str(item.get("cause") or item.get("root_cause") or "").strip()
+                if cause:
+                    remediation.append(f"排查方向：{cause}")
+            elif item:
+                remediation.append(f"排查方向：{item}")
+
+    host_display = alert_dict.get("host_ip") or alert_dict.get("host") or ""
 
     return {
         "title": alert_dict.get("title") or "Zabbix 告警",
         "severity": alert_dict.get("severity") or "",
         "host": alert_dict.get("host") or "",
+        "host_ip": alert_dict.get("host_ip") or "",
+        "host_display": host_display,
         "status": alert_dict.get("status") or "problem",
         "time": alert_dict.get("occurred_at") or "",
-        "root_causes": root_causes,
-        "evidence": evidence,
+        "message": alert_dict.get("message") or alert_dict.get("title") or "",
         "remediation": remediation,
-        "impact": str(result.get("impact") or "").strip(),
         "link": link,
     }
 
 
 def render_markdown(view: dict[str, Any], max_len: int = 3600) -> str:
-    status_text = "✅ 已恢复" if view["status"] == "resolved" else "🚨 告警分析"
+    # 用户定制模板：四字段 + 可选链接
+    host = view.get("host_display") or view.get("host_ip") or view.get("host") or "-"
+    time_ = view.get("time") or "-"
+    message = view.get("message") or view.get("title") or "-"
+    fixes = view.get("remediation") or []
+
     lines = [
-        f"### {status_text}：{view['title']}",
-        f"> 主机：{view['host']}　级别：{view['severity']}　时间：{view['time']}",
+        f"**告警主机**：{host}",
+        f"**告警时间**：{time_}",
+        f"**告警信息**：{message}",
+        "",
+        "**修复建议**：",
     ]
-    if view["root_causes"]:
-        lines.append("**可能根因：**")
-        for i, c in enumerate(view["root_causes"], 1):
-            lines.append(f"> {i}. {c}")
-    if view["evidence"]:
-        lines.append("**关键证据：**")
-        for e in view["evidence"]:
-            lines.append(f"> - {e}")
-    if view["remediation"]:
-        lines.append("**处置建议：**")
-        for i, s in enumerate(view["remediation"], 1):
+    if fixes:
+        for i, s in enumerate(fixes, 1):
             lines.append(f"> {i}. {s}")
+    else:
+        lines.append("> 暂无 AI 修复建议，请登录平台查看详情")
+
     if view.get("link"):
+        lines.append("")
         lines.append(f"[查看完整分析报告]({view['link']})")
+
     text = "\n".join(lines)
     return truncate(text, max_len)

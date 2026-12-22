@@ -18,12 +18,12 @@ VIEW = {
     "title": "CPU utilization > 90%",
     "severity": "严重",
     "host": "web01",
+    "host_ip": "10.0.0.12",
+    "host_display": "10.0.0.12",
     "status": "problem",
     "time": "2026-09-22 10:00:00",
-    "root_causes": ["CPU 饱和（置信度 高）"],
-    "evidence": ["[metric] CPU 使用率 峰值 98% @10:02"],
+    "message": "CPU utilization > 90% — web01 CPU 使用率达到 95%",
     "remediation": ["扩容或迁移热点进程", "检查异常进程"],
-    "impact": "接口响应变慢",
     "link": "http://itops/alerts/1",
 }
 
@@ -95,8 +95,15 @@ async def test_feishu_card_structure(monkeypatch):
     assert payload["msg_type"] == "interactive"
     card = payload["card"]
     assert card["header"]["template"] == "red"
+    # header 含级别 + 状态 + 标题
+    assert "严重" in card["header"]["title"]["content"]
+    assert "告警" in card["header"]["title"]["content"]
     md = card["elements"][0]["text"]["content"]
-    assert "CPU 饱和" in md and "web01" in md
+    # 简化模板四字段
+    assert "**告警主机**" in md and "10.0.0.12" in md
+    assert "**告警时间**" in md
+    assert "**告警信息**" in md and "CPU utilization" in md
+    assert "**修复建议**" in md and "扩容" in md
     assert any(a.get("url") == "http://itops/alerts/1"
                for a in card["elements"][-1]["actions"])
 
@@ -133,7 +140,7 @@ async def test_wecom_payload_and_error(monkeypatch):
     with pytest.raises(IntegrationError):
         await ch.send_report(VIEW)
     assert captured["json"]["msgtype"] == "markdown"
-    assert "处置建议" in captured["json"]["markdown"]["content"]
+    assert "修复建议" in captured["json"]["markdown"]["content"]
 
 
 def test_truncation():
@@ -159,10 +166,26 @@ def test_view_build_from_result():
         "impact": "写入失败",
     }
     view = build_notify_view(
-        {"title": "disk full", "host": "db01", "severity": "灾难",
+        {"title": "disk full", "host": "db01", "host_ip": "10.1.1.1",
+         "severity": "灾难", "status": "problem", "occurred_at": "t",
+         "message": "disk full — 磁盘使用率 100%"},
+        result, "http://x/1",
+    )
+    assert view["host_ip"] == "10.1.1.1"
+    assert view["host_display"] == "10.1.1.1"
+    assert view["remediation"] == ["清理日志"]
+    assert "磁盘" not in view.get("root_causes", [])  # 旧字段已移除
+
+
+def test_view_fallback_to_root_cause_when_no_remediation():
+    """没有 remediation 时，用 root_causes 兜底作为修复建议起点。"""
+    result = {
+        "root_causes": [{"cause": "磁盘满", "confidence": "高"}],
+        "remediation": [],
+    }
+    view = build_notify_view(
+        {"title": "disk", "host": "db01", "severity": "灾难",
          "status": "problem", "occurred_at": "t"},
         result, "http://x/1",
     )
-    assert view["root_causes"] == ["磁盘满（置信度 高）"]
-    assert view["evidence"] == ["[log] No space"]
-    assert view["remediation"] == ["清理日志"]
+    assert any("排查方向" in s for s in view["remediation"])
