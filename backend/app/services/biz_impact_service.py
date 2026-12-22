@@ -30,6 +30,14 @@ from app.models.constants import (
     CI_REL_RUNS_ON,
     CI_REL_SAME_ASSET,
     CI_STATUS_MAINTENANCE,
+    CI_TYPE_APP,
+    CI_TYPE_DATABASE,
+    CI_TYPE_DEPARTMENT,
+    CI_TYPE_DOMAIN,
+    CI_TYPE_PERSON,
+    CI_TYPE_PORT_MAPPING,
+    CI_TYPE_SERVER,
+    CI_TYPE_VM,
 )
 
 logger = logging.getLogger(__name__)
@@ -69,6 +77,55 @@ def _node(ci: CIInstance, relation: str = "", rel_confidence: float | None = Non
 
 def _short(host: str) -> str:
     return (host or "").strip().split(".")[0].lower()
+
+
+# ---------- 资产实际内容展示 ----------
+# 网络映射等资产的 name 只是编号（如 "699"），链路上直接显示名称无法判断含义。
+# 这里按类型把关键属性拼成「实际内容」：title 作为节点标题（为空时沿用资产名），
+# detail 作为副标题补充公网/内网、版本、可用性等信息。
+
+
+def _s(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def _join(*parts: Any, sep: str = " · ") -> str:
+    return sep.join(p for p in (_s(x) for x in parts) if p)
+
+
+def _addr(ip: Any, port: Any) -> str:
+    ip, port = _s(ip), _s(port)
+    if ip and port:
+        # 端口字段可能带协议描述（如 "TCP5672 (5672)"），此时用空格分隔避免误读
+        return f"{ip}:{port}" if port.isdigit() else f"{ip} {port}"
+    return ip or port
+
+
+def _type_display(type_code: str, ci: CIInstance,
+                  attrs: dict[str, Any]) -> tuple[str, str]:
+    """返回 (标题, 详情)；标题为空表示沿用资产名。"""
+    if type_code == CI_TYPE_PORT_MAPPING:
+        public = _addr(attrs.get("Dst_IP"), attrs.get("internet_port"))
+        private = _addr(attrs.get("vserver_ip"), attrs.get("Intranet_port"))
+        title = " → ".join(p for p in (public, private) if p) or ci.name
+        return title, _join(attrs.get("domain_name"), attrs.get("Memo"))
+    if type_code == CI_TYPE_SERVER:
+        return "", _join(attrs.get("os"), attrs.get("zabbix_available"))
+    if type_code == CI_TYPE_VM:
+        return "", _join(attrs.get("guest_ip"), attrs.get("power_state"),
+                         attrs.get("guest_os"))
+    if type_code == CI_TYPE_DATABASE:
+        return "", _join(attrs.get("db_type"), attrs.get("version"),
+                         _addr(attrs.get("primary_ip"), attrs.get("port")))
+    if type_code == CI_TYPE_APP:
+        return "", _join(attrs.get("app_name"), attrs.get("app_IP") or attrs.get("app_ip"))
+    if type_code == CI_TYPE_DOMAIN:
+        return "", _join(attrs.get("Dst_IP"), attrs.get("status"))
+    if type_code == CI_TYPE_PERSON:
+        return "", _join(attrs.get("real_name"), attrs.get("dept"), attrs.get("email"))
+    if type_code == CI_TYPE_DEPARTMENT:
+        return "", _join(attrs.get("bu_owner"), attrs.get("bu_owner_email"))
+    return "", ""
 
 
 async def _type_maps(db: AsyncSession) -> tuple[dict[int, str], dict[int, str]]:
@@ -139,8 +196,13 @@ async def compute_impact(db: AsyncSession, *, host: str, host_ip: str = "",
     def node_of(ci: CIInstance, relation: str = "",
                 rel_confidence: float | None = None) -> dict[str, Any]:
         n = _node(ci, relation, rel_confidence)
-        n["type_code"] = type_codes.get(ci.type_id, "")
+        code = type_codes.get(ci.type_id, "")
+        n["type_code"] = code
         n["type_name"] = type_names.get(ci.type_id, "")
+        title, detail = _type_display(code, ci, ci.attributes or {})
+        # label：节点标题（网络映射等用实际内容替代编号）；display：补充详情
+        n["label"] = title or n["name"]
+        n["display"] = detail
         return n
 
     host_node = node_of(host_ci)
@@ -200,7 +262,7 @@ async def compute_impact(db: AsyncSession, *, host: str, host_ip: str = "",
             owners.append(n["owner"])
         if n["status"] == CI_STATUS_MAINTENANCE or n["maintenance_window"]:
             maintenance.append({
-                "name": n["name"],
+                "name": n["label"],
                 "status": n["status"],
                 "window": n["maintenance_window"],
             })
@@ -210,7 +272,7 @@ async def compute_impact(db: AsyncSession, *, host: str, host_ip: str = "",
 
     # ---- 缺失项检查（引导人工补全，提升链路完整度） ----
     for n in all_nodes:
-        label = f"{n['type_name'] or '资产'}「{n['name']}」"
+        label = f"{n['type_name'] or '资产'}「{n['label']}」"
         if n["id"] != host_ci.id and not n["owner"]:
             missing_links.append(f"{label} 未配置责任人，请到资产中心补充")
         if n["id"] != host_ci.id and not n["business_system"]:
