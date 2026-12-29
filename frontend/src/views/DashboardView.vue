@@ -1,7 +1,7 @@
 <template>
   <div class="page-container">
     <div class="ops-heading">
-      <div><h2 class="page-title">总览仪表盘</h2><span class="text-muted">告警趋势、系统集成与主机资源</span></div>
+      <div><h2 class="page-title">运行总览</h2><span class="text-muted">告警趋势、系统集成与主机资源</span></div>
       <div class="ops-actions">
         <el-button v-if="auth.has('log.view')" @click="router.push('/apm')">服务拓扑</el-button>
         <el-button type="primary" :loading="refreshing" @click="refresh">刷新</el-button>

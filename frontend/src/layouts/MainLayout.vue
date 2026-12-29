@@ -33,6 +33,10 @@
                      aria-label="搜索功能或页面" style="width:215px" @change="jump">
             <el-option v-for="m in shortcuts" :key="m.path" :label="m.label" :value="m.path"/>
           </el-select>
+          <router-link v-if="navigation.showScreen" class="screen-link" :to="screen.path"
+                       :aria-label="screen.title" :title="screen.title">
+            <el-icon><DataBoard /></el-icon><span v-if="!isMobile">大屏</span>
+          </router-link>
           <el-tooltip :content="themeLabel" placement="bottom">
             <el-icon class="header-action" :size="18" @click="cycleTheme">
               <component :is="themeIcon" />
@@ -56,6 +60,11 @@
       </el-header>
 
       <el-main class="main-content">
+        <nav v-if="section" class="section-nav" aria-label="页面切换">
+          <router-link v-for="tab in section.tabs" :key="tab.path" :to="tab.path">
+            {{ tab.title }}
+          </router-link>
+        </nav>
         <router-view />
       </el-main>
     </el-container>
@@ -107,6 +116,7 @@
 </template>
 
 <script setup>
+import { navigationFor, screen } from '../utils/navigation'
 import NavigationMenu from '../components/NavigationMenu.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -131,85 +141,13 @@ const changingPwd = ref(false)
 const profileForm = reactive({ username: '', avatar: '' })
 const pwdForm = reactive({ oldPassword: '', newPassword: '', confirmPassword: '' })
 
-const menus = [
-  { title: '运维首页', icon: 'Odometer', path: '/dashboard', perm: 'alert.view' },
-  {
-    title: '告警中心', icon: 'Bell',
-    children: [
-      { title: '告警工作台', icon: 'AlarmClock', path: '/workbench', perm: 'alert.view' },
-      { title: '告警管理', icon: 'List', path: '/alerts', perm: 'alert.view' },
-      { title: 'AI 分析报告', icon: 'Document', path: '/reports', perm: 'report.view' },
-    ],
-  },
-  {
-    title: '监控中心', icon: 'Monitor',
-    children: [
-      { title: '应用性能与服务拓扑', icon: 'Share', path: '/apm', perm: 'log.view' },
-      { title: '虚拟化监控', icon: 'Cpu', path: '/vms', perm: 'asset.view' },
-    ],
-  },
-  {
-    title: '资产中心', icon: 'Coin',
-    children: [
-      { title: '资产台账', icon: 'Files', path: '/assets', perm: 'asset.view' },
-      { title: '类型与属性', icon: 'Grid', path: '/assets/types', perm: 'asset.view' },
-      { title: '资产拓扑', icon: 'Share', path: '/assets/topology', perm: 'asset.view' },
-      { title: '变更记录', icon: 'Tickets', path: '/assets/changes', perm: 'asset.view' },
-      { title: 'IP 地址管理', icon: 'Connection', path: '/ipam', perm: 'asset.view' },
-    ],
-  },
-  {
-    title: '日志中心', icon: 'Notebook',
-    children: [
-      { title: '日志查询', icon: 'Tickets', path: '/logs', perm: 'log.view' },
-      { title: '日志分析', icon: 'DataAnalysis', path: '/logs/analysis', perm: 'log.view' },
-    ],
-  },
-  { title: '运维知识库', icon: 'Collection', path: '/kb', perm: 'kb.view' },
-  {
-    title: '报表中心', icon: 'DataAnalysis',
-    children: [
-      { title: '报表输出', icon: 'Printer', path: '/report-output', perm: 'report.view' },
-      { title: '服务器运行分析', icon: 'TrendCharts', path: '/report-output/runtime', perm: 'report.view' },
-    ],
-  },
-  { title: '可视化大屏', icon: 'DataBoard', path: '/screen', perm: 'alert.view' },
-  {
-    title: '系统管理', icon: 'Setting',
-    children: [
-      { title: '系统配置', icon: 'Setting', path: '/settings/zabbix', perm: 'config.view' },
-      { title: 'APM 监控对象', icon: 'Setting', path: '/apm/objects', perm: 'config.edit' },
-      { title: 'AI 分析 Agent', icon: 'MagicStick', path: '/agents', perm: 'config.view' },
-      { title: '用户与权限', icon: 'UserFilled', path: '/users', perm: 'user.manage' },
-    ],
-  },
-]
-
-// 按当前用户权限过滤菜单（无权限的分组自动隐藏）
-const visibleMenus = computed(() => {
-  const keep = (item) => !item.perm || auth.has(item.perm)
-  return menus
-    .map((item) => {
-      if (!item.children) return keep(item) ? item : null
-      const children = item.children.filter(keep)
-      return children.length ? { ...item, children } : null
-    })
-    .filter(Boolean)
-})
-
 const destination = ref('')
 const settingsTabs = router.getRoutes().find(r => r.name === 'settings')?.meta.children || []
-const shortcuts = computed(() => visibleMenus.value.flatMap(group => {
-  if (!group.children) return [{ path: group.path, label: group.title }]
-  return group.children.flatMap(item => {
-    if (item.path === '/settings/zabbix') {
-      return settingsTabs.map(tab => ({
-        path: '/settings/' + tab.path, label: '系统管理 / 系统配置 / ' + tab.title,
-      }))
-    }
-    return [{ path: item.path, label: group.title + ' / ' + item.title }]
-  })
-}))
+const navigation = computed(() => navigationFor(perm => auth.has(perm), settingsTabs))
+const visibleMenus = computed(() => navigation.value.sidebar)
+const shortcuts = computed(() => navigation.value.shortcuts)
+const section = computed(() => navigation.value.pages.get(route.path))
+
 function jump(path) {
   destination.value = ''
   if (path) router.push(path)
@@ -219,12 +157,15 @@ const activeMenu = computed(() => {
   if (route.path.startsWith('/alerts')) return '/alerts'
   if (route.path.startsWith('/reports')) return '/reports'
   if (route.path.startsWith('/kb')) return '/kb'
-  if (route.path.startsWith('/assets')) return route.path
+  if (section.value) return section.value.parent
   if (route.path.startsWith('/settings')) return '/settings/zabbix'
   return route.path
 })
 
-const pageTitle = computed(() => route.meta.title || 'MYOPS')
+const pageTitle = computed(() => {
+  if (section.value) return section.value.title
+  return route.meta.title || 'MYOPS'
+})
 
 const themeIcon = computed(() => theme.mode === 'dark' ? 'Moon' : theme.mode === 'light' ? 'Sunny' : 'Monitor')
 const themeLabel = computed(() => ({ system: '跟随系统（点击切浅色）', light: '浅色（点击切深色）', dark: '深色（点击切跟随系统）' }[theme.mode]))
@@ -375,7 +316,38 @@ async function savePassword() {
   padding: 0 16px;
 }
 
+.screen-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  font-size: 14px;
+  color: var(--el-text-color-regular);
+  text-decoration: none;
+}
+.screen-link:hover { color: var(--el-color-primary); }
+.section-nav {
+  display: flex;
+  gap: 20px;
+  padding: 0 16px;
+  background: var(--el-bg-color);
+  border-bottom: 1px solid var(--el-border-color-lighter);
+  overflow-x: auto;
+}
+.section-nav a {
+  padding: 12px 0 10px;
+  white-space: nowrap;
+  font-size: 14px;
+  text-decoration: none;
+  color: var(--el-text-color-regular);
+  border-bottom: 2px solid transparent;
+}
+.section-nav a:hover, .section-nav .router-link-exact-active {
+  color: var(--el-color-primary);
+  border-bottom-color: currentColor;
+}
 .header-left {
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -447,6 +419,8 @@ async function savePassword() {
 
 @media (max-width: 768px) {
   .user-name { display: none; }
-  .page-name { font-size: 14px; }
+  .page-name { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .header-right { gap: 12px; }
+  .screen-link { padding: 0 6px; }
 }
 </style>
