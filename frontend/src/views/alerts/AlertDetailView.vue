@@ -48,18 +48,21 @@
     </el-card>
 
     <!-- 业务影响：从"哪台主机异常"到"哪些业务受影响、谁来处理" -->
-    <el-card shadow="never" class="panel" style="margin-top: 14px" v-loading="impactLoading">
+    <el-card shadow="never" class="panel" v-loading="impactLoading">
       <div class="panel-title">
-        <el-icon><OfficeBuilding /></el-icon> 业务影响
+        <el-icon><OfficeBuilding /></el-icon> 告警关联拓扑
         <el-tag v-if="impact.matched" size="small" type="success" effect="plain" style="margin-left:6px">
-          影响计算 {{ impact.computed_ms }}ms
+          {{ impact.affected_business_systems?.length || 0 }} 个关联业务
         </el-tag>
         <span style="flex:1"></span>
         <el-link type="primary" @click="$router.push('/assets/topology')">
-          关系拓扑（维护依赖关系）
+          维护资产关系
         </el-link>
       </div>
 
+      <ImpactMap v-if="auth.has('log.view') && metricCtx.apm?.rows?.length" :key="alert.event_id"
+        :evidence="metricCtx.apm" :host="alert.host || alert.host_ip"/>
+      <p v-else-if="auth.has('log.view')" class="text-muted">{{metricCtx.apm?.reason || '当前告警没有可用的应用调用证据'}}，以下展示资产关联。</p>
       <template v-if="impact.matched">
         <div class="impact-summary">
           <div class="impact-cell">
@@ -90,6 +93,8 @@
           </div>
         </div>
 
+        <details v-if="impact.chain?.length || impact.missing_links?.length" :open="!metricCtx.apm?.rows?.length">
+          <summary>资产依赖与待补全关系</summary>
         <!-- 依赖链路：主机 → 承载应用/数据库 → 上游依赖 -->
         <div v-if="impact.chain?.length" class="impact-chain">
           <template v-for="(layer, di) in impact.chain" :key="di">
@@ -104,7 +109,7 @@
                      :class="{ 'chain-root': di === 0 }">
                   <div class="chain-node-name">
                     <el-tag v-if="di === 0" size="small" type="danger" effect="dark"
-                            style="margin-right:4px">故障源</el-tag>
+                            style="margin-right:4px">告警主机</el-tag>
                     {{ n.label || n.name }}
                   </div>
                   <div v-if="n.display" class="chain-node-detail">{{ n.display }}</div>
@@ -128,13 +133,14 @@
                   :title="`链路完整度提示（${impact.missing_links.length} 项待补全）`">
           <div v-for="(m, i) in impact.missing_links" :key="i" class="missing-link">{{ m }}</div>
         </el-alert>
+      </details>
       </template>
-      <el-empty v-else-if="!impactLoading" :description="impact.reason || '未匹配到资产'"
+      <el-empty v-else-if="!impactLoading && !metricCtx.apm?.rows?.length" :description="impact.reason || '未匹配到资产'"
                 :image-size="60" />
     </el-card>
 
     <!-- 处理状态机：接入 → 认领 → 分析 → 处置 → 恢复 → 复盘 -->
-    <el-card shadow="never" class="panel" style="margin-top: 14px">
+    <el-card shadow="never" class="panel">
       <div class="panel-title">
         <el-icon><Operation /></el-icon> 处理状态
         <el-tag v-if="handling.state === 'ignored'" type="info" size="small"
@@ -251,7 +257,7 @@
                     :image-size="60" />
         </el-card>
 
-        <el-card ref="apmCard" v-if="metricCtx.apm" class="panel" shadow="never">
+        <el-card ref="apmCard" v-if="metricCtx.apm && auth.has('log.view')" class="panel" shadow="never">
           <div class="panel-title">应用调用证据 · 告警时间窗</div>
           <el-table :data="metricCtx.apm.rows" :empty-text="metricCtx.apm.reason" size="small" max-height="340">
             <el-table-column prop="name" label="应用" width="110"/>
@@ -306,7 +312,7 @@
             </el-tag>
             <span v-if="!logPlatforms.length" class="text-muted">（无日志证据）</span>
           </div>
-          <el-table v-if="logs.length" :data="logs" size="small" height="380" row-key="_idx">
+          <el-table ref="logTable" v-if="logs.length" :data="logs" size="small" height="380" row-key="_idx">
             <el-table-column label="时间" width="150">
               <template #default="{ row }">{{ row.timestamp || fmtTime(row.ts * 1000) }}</template>
             </el-table-column>
@@ -499,6 +505,7 @@
 </template>
 
 <script setup>
+import ImpactMap from '../../components/ImpactMap.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -527,6 +534,7 @@ const notifications = ref([])
 const channelOptions = ref([])
 const apmCard = ref()
 const metricCard = ref()
+const logTable = ref()
 const vmware = reactive({ matched: false, vm: null, reason: '', match_type: '' })
 const vmwareLoading = ref(false)
 const assetItems = ref([])
@@ -590,15 +598,18 @@ function kbSourceTag(t) {
 }
 
 async function loadImpact() {
+  const requestedId = route.params.id
   impactLoading.value = true
   try {
     const { data } = await api.get(`/alerts/${route.params.id}/impact`)
+    if (requestedId !== route.params.id) return
     Object.assign(impact, data)
   } catch {
+    if (requestedId !== route.params.id) return
     impact.matched = false
     impact.reason = '业务影响计算失败'
   } finally {
-    impactLoading.value = false
+    if (requestedId === route.params.id) impactLoading.value = false
   }
 }
 
@@ -762,9 +773,11 @@ function confidenceType(c) {
 }
 
 async function loadDetail() {
+  const requestedId = route.params.id
   loading.value = true
   try {
     const { data } = await api.get(`/alerts/${route.params.id}`)
+    if (requestedId !== route.params.id) return
     Object.assign(alert, data)
     report.value = data.report
     notifications.value = data.notifications
@@ -772,17 +785,20 @@ async function loadDetail() {
     if (!data.report) loadPreview()
     loadState()
   } finally {
-    loading.value = false
+    if (requestedId === route.params.id) loading.value = false
   }
 }
 
 // 无 AI 报告时拉取实时证据预览（指标近 5 分钟 / 日志近 1 小时）
 async function loadPreview() {
+  const requestedId = route.params.id
   try {
     const { data } = await api.get(`/alerts/${route.params.id}/preview`)
+    if (requestedId !== route.params.id) return
     preview.value = data
     visibleSeries.value = (data.metric_context?.series || []).slice(0, 5).map((s) => s.item_id)
   } catch {
+    if (requestedId !== route.params.id) return
     preview.value = null
   }
 }
@@ -793,21 +809,25 @@ async function loadChannels() {
 }
 
 async function loadVmware() {
+  const requestedId = route.params.id
   vmwareLoading.value = true
   vmware.reason = ''
   try {
     const { data } = await api.get(`/alerts/${route.params.id}/vmware`)
+    if (requestedId !== route.params.id) return
     Object.assign(vmware, data)
   } catch (e) {
+    if (requestedId !== route.params.id) return
     vmware.matched = false
     vmware.vm = null
     vmware.reason = e.response?.data?.message || '查询 VMware 信息失败'
   } finally {
-    vmwareLoading.value = false
+    if (requestedId === route.params.id) vmwareLoading.value = false
   }
 }
 
 async function loadAsset() {
+  const requestedId = route.params.id
   const ip = (alert.host_ip || '').trim()
   const host = (alert.host || '').trim()
   if (!ip && !host) {
@@ -819,11 +839,13 @@ async function loadAsset() {
     const { data } = await api.get('/assets/lookup', {
       params: { ip: ip || undefined, hostname: host || undefined },
     })
+    if (requestedId !== route.params.id) return
     assetItems.value = data.items || []
   } catch (e) {
+    if (requestedId !== route.params.id) return
     assetItems.value = []
   } finally {
-    assetLoading.value = false
+    if (requestedId === route.params.id) assetLoading.value = false
   }
 }
 
@@ -931,7 +953,7 @@ function locate(ev) {
     return
   }
   // 日志：按时间片段或内容片段匹配
-  const rows = document.querySelectorAll('.workbench .el-table__body tr')
+  const rows = logTable.value?.$el?.querySelectorAll('.el-table__body tr') || []
   const key = ref.replace(/^L?\d*:?\s*/, '').trim()
   let idx = -1
   const list = logs.value
@@ -964,6 +986,7 @@ watch(() => route.params.id, async (id) => {
   stopPolling()
   Object.keys(alert).forEach((k) => delete alert[k])
   report.value = null
+  preview.value = null
   notifications.value = []
   visibleSeries.value = []
   activeEvidence.value = -1
@@ -985,9 +1008,7 @@ onBeforeUnmount(stopPolling)
 </script>
 
 <style scoped>
-.panel {
-  margin-bottom: 14px;
-}
+summary { cursor:pointer; margin-top:12px; color:var(--el-color-primary); font-size:13px }
 .alert-head {
   display: flex;
   justify-content: space-between;

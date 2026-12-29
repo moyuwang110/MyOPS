@@ -66,6 +66,7 @@
 </div>
 </template>
 <script setup>
+import {state,tone,serviceCards} from '../utils/apmHealth'
 import {ref,computed,onMounted,onUnmounted} from 'vue'
 import api from '../utils/api'
 import {useRoute,useRouter} from 'vue-router'
@@ -87,8 +88,6 @@ const deps=computed(()=>data.value.nodes.filter(x=>x.kind!=='server'))
 const cards=computed(()=>{const r=root.value;return [['业务请求',r.n||0],['响应时间 P95',r.n?r.p95+' 毫秒':'—'],['请求失败率',r.n?(100*r.errors/r.n).toFixed(2)+'%':'—'],['依赖服务',deps.value.length]]})
 const rows=computed(()=>(tab.value==='stats'?data.value.routes:data.value.recent).filter(x=>!chosen.value||(x.target===chosen.value.target&&x.kind===chosen.value.kind)))
 const total=computed(()=>Math.max(1,...detail.value.map(x=>x.ms+x.offset_ms)))
-function state(d){return !d.n?'暂无数据':d.n<10?'样本不足':d.errors/d.n>=.05||d.p95>=2000?'严重':d.errors/d.n>=.01||d.p95>=500?'警告':'正常'}
-function tone(d){return {'--tone':({'严重':'#dc4848','警告':'#da8500','正常':'#15976a'})[state(d)]||'#8896aa'}}
 function select(d){chosen.value=d;tab.value='stats';nextTick(()=>records.value?.scrollIntoView({behavior:'smooth'}))}
 async function open(row){detail.value=(await api.get('/apm',{params:{source:source.value,minutes:minutes.value,trace:row.trace}})).data;show.value=true}
 let timer,seq=0
@@ -107,7 +106,7 @@ async function load(){
   }else{
    const res=await api.get('/apm/catalog',{params:{minutes:minutes.value}})
    if(id!==seq)return
-   objects.value=res.data.map(o=>({...o,main:o.nodes.find(n=>n.kind==='server')||{},children:o.nodes.filter(n=>n.kind!=='server')}))
+   objects.value=serviceCards(res.data)
   }
   error.value=false;stamp.value=new Date().toLocaleTimeString('zh-CN')
  }catch{if(id===seq)error.value=true}finally{if(id===seq)busy.value=false}

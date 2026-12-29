@@ -7,25 +7,7 @@
         <img src="/favicon.png" alt="MYOPS" class="logo-img" />
         <span v-show="!collapsed" class="logo-text">MYOPS 运维平台</span>
       </div>
-      <el-menu :default-active="activeMenu" :collapse="collapsed" :collapse-transition="false"
-               router class="side-menu" background-color="transparent">
-        <template v-for="item in visibleMenus" :key="item.title">
-          <el-sub-menu v-if="item.children" :index="item.title">
-            <template #title>
-              <el-icon><component :is="item.icon" /></el-icon>
-              <span>{{ item.title }}</span>
-            </template>
-            <el-menu-item v-for="c in item.children" :key="c.path" :index="c.path">
-              <el-icon><component :is="c.icon || item.icon" /></el-icon>
-              <span>{{ c.title }}</span>
-            </el-menu-item>
-          </el-sub-menu>
-          <el-menu-item v-else :index="item.path">
-            <el-icon><component :is="item.icon" /></el-icon>
-            <span>{{ item.title }}</span>
-          </el-menu-item>
-        </template>
-      </el-menu>
+      <NavigationMenu :items="visibleMenus" :active-menu="activeMenu" :collapsed="collapsed"/>
     </el-aside>
 
     <!-- 移动端抽屉 -->
@@ -34,24 +16,7 @@
         <img src="/favicon.png" alt="MYOPS" class="logo-img" />
         <span class="logo-text">MYOPS 运维平台</span>
       </div>
-      <el-menu :default-active="activeMenu" router @select="drawerOpen = false" class="side-menu">
-        <template v-for="item in visibleMenus" :key="item.title">
-          <el-sub-menu v-if="item.children" :index="item.title">
-            <template #title>
-              <el-icon><component :is="item.icon" /></el-icon>
-              <span>{{ item.title }}</span>
-            </template>
-            <el-menu-item v-for="c in item.children" :key="c.path" :index="c.path">
-              <el-icon><component :is="c.icon || item.icon" /></el-icon>
-              <span>{{ c.title }}</span>
-            </el-menu-item>
-          </el-sub-menu>
-          <el-menu-item v-else :index="item.path">
-            <el-icon><component :is="item.icon" /></el-icon>
-            <span>{{ item.title }}</span>
-          </el-menu-item>
-        </template>
-      </el-menu>
+      <NavigationMenu :items="visibleMenus" :active-menu="activeMenu" @select="drawerOpen=false"/>
     </el-drawer>
 
     <el-container>
@@ -64,6 +29,10 @@
           <span class="page-name">{{ pageTitle }}</span>
         </div>
         <div class="header-right">
+          <el-select v-if="!isMobile" v-model="destination" filterable clearable placeholder="搜索功能或页面"
+                     aria-label="搜索功能或页面" style="width:215px" @change="jump">
+            <el-option v-for="m in shortcuts" :key="m.path" :label="m.label" :value="m.path"/>
+          </el-select>
           <el-tooltip :content="themeLabel" placement="bottom">
             <el-icon class="header-action" :size="18" @click="cycleTheme">
               <component :is="themeIcon" />
@@ -138,6 +107,7 @@
 </template>
 
 <script setup>
+import NavigationMenu from '../components/NavigationMenu.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -247,6 +217,15 @@ const visibleMenus = computed(() => {
     })
     .filter(Boolean)
 })
+
+const destination = ref('')
+const shortcuts = computed(() => visibleMenus.value.flatMap(group => group.children
+  ? group.children.map(item => ({path:item.path,label:group.title+' / '+item.title}))
+  : [{path:group.path,label:group.title}]))
+function jump(path) {
+  destination.value = ''
+  if (path) router.push(path)
+}
 
 const activeMenu = computed(() => {
   if (route.path.startsWith('/alerts/resolved')) return '/alerts/resolved'

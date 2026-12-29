@@ -1,25 +1,18 @@
 <template>
   <div class="page-container workbench">
-    <h2 class="page-title">告警工作台</h2>
+    <div class="ops-heading">
+      <div><h2 class="page-title">告警工作台</h2><span class="text-muted">按严重程度处理未恢复告警，进入详情查看关联拓扑</span></div>
+      <div class="ops-actions">
+        <el-button v-if="auth.has('log.view')" @click="router.push('/apm')">服务拓扑</el-button>
+        <el-button type="primary" :loading="refreshing" @click="refresh(true)">刷新</el-button>
+      </div>
+    </div>
+    <StatStrip :items="statCards" />
+    <ServicePulse ref="pulse" v-if="auth.has('log.view')" />
 
-    <!-- 统计卡片 -->
     <el-row :gutter="14">
-      <el-col :xs="12" :sm="12" :md="6" v-for="c in statCards" :key="c.label">
-        <el-card shadow="hover" class="stat-card" @click="c.action && c.action()">
-          <div class="stat-icon" :style="{ background: c.bg, color: c.color }">
-            <el-icon :size="22"><component :is="c.icon" /></el-icon>
-          </div>
-          <div class="stat-body">
-            <div class="stat-value">{{ c.value }}</div>
-            <div class="stat-label">{{ c.label }}</div>
-          </div>
-        </el-card>
-      </el-col>
-    </el-row>
-
-    <el-row :gutter="14" style="margin-top: 14px">
       <!-- 待处理告警 -->
-      <el-col :xs="24" :md="14">
+      <el-col :xs="24" :lg="auth.has('report.view')?15:24">
         <el-card shadow="never">
           <template #header>
             <div class="card-header-flex">
@@ -59,7 +52,7 @@
                     <el-button link type="success" size="small" :loading="row._acknowledging">确认</el-button>
                   </template>
                 </el-popconfirm>
-                <el-button link type="primary" size="small" :loading="row._analyzing" @click="analyze(row)">分析</el-button>
+                <el-button link type="primary" size="small" v-if="auth.has('analysis.run')" :loading="row._analyzing" @click="analyze(row)">分析</el-button>
               </template>
             </el-table-column>
             <template #empty><el-empty description="暂无未恢复告警" :image-size="70" /></template>
@@ -68,7 +61,7 @@
       </el-col>
 
       <!-- 最近报告 -->
-      <el-col :xs="24" :md="10">
+      <el-col v-if="auth.has('report.view')" :xs="24" :lg="9">
         <el-card shadow="never">
           <template #header>
             <div class="card-header-flex">
@@ -100,13 +93,13 @@
     </el-row>
 
     <!-- 系统集成状态 -->
-    <el-row :gutter="14" style="margin-top: 14px">
+    <el-row :gutter="14">
       <el-col :span="24">
         <el-card shadow="never">
           <template #header>
             <div class="card-header-flex">
               <span>系统配置状态</span>
-              <el-link type="primary" @click="$router.push('/settings/zabbix')">管理配置</el-link>
+              <el-link v-if="auth.has('config.view')" type="primary" @click="$router.push('/settings/zabbix')">管理配置</el-link>
             </div>
           </template>
           <el-table :data="integrations" size="small" stripe>
@@ -147,6 +140,12 @@
 </template>
 
 <script setup>
+import ServicePulse from '../components/ServicePulse.vue'
+const pulse = ref(null)
+import StatStrip from '../components/StatStrip.vue'
+import {useAuthStore} from '../stores/auth'
+const auth=useAuthStore()
+const refreshing=ref(false)
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
@@ -157,6 +156,7 @@ const router = useRouter()
 const alerts = ref([])
 const alertTotal = ref(0)
 const reports = ref([])
+const reportTotal = ref(null)
 const integrations = ref([])
 const loadingAlerts = ref(false)
 const loadingReports = ref(false)
@@ -176,14 +176,14 @@ const statCards = computed(() => [
     action: () => router.push('/alerts'),
   },
   {
-    label: '分析报告', value: reports.value.length,
+    label: '分析报告', value: reportTotal.value,
     icon: 'Document', color: '#409eff', bg: 'rgba(64,158,255,.12)',
-    action: () => router.push('/reports'),
+    action: auth.has('report.view') ? () => router.push('/reports') : null,
   },
   {
     label: '已启用集成', value: integrations.value.filter((i) => i.enabled).length,
     icon: 'Connection', color: '#67c23a', bg: 'rgba(103,194,58,.12)',
-    action: () => router.push('/settings/zabbix'),
+    action: auth.has('config.view') ? () => router.push('/settings/zabbix') : null,
   },
   {
     label: '连通正常', value: integrations.value.filter((i) => i.last_test_ok).length,
@@ -209,6 +209,7 @@ async function loadReports() {
   try {
     const { data } = await api.get('/reports', { params: { page: 1, page_size: 8 } })
     reports.value = data.items || []
+    reportTotal.value = data.total ?? reports.value.length
   } finally {
     loadingReports.value = false
   }
@@ -281,46 +282,16 @@ async function wbAcknowledgeBatch() {
   }
 }
 
-onMounted(() => {
-  loadAlerts()
-  loadReports()
-  loadIntegrations()
-})
+async function refresh(manual = false) {
+  if (refreshing.value) return
+  refreshing.value = true
+  try { await Promise.allSettled([manual && pulse.value?.load(), loadAlerts(), auth.has('report.view') && loadReports(), loadIntegrations()]) }
+  finally { refreshing.value = false }
+}
+onMounted(refresh)
 </script>
 
 <style scoped>
-.stat-card {
-  cursor: pointer;
-  transition: transform 0.15s;
-}
-.stat-card:hover {
-  transform: translateY(-2px);
-}
-.stat-card :deep(.el-card__body) {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 16px;
-}
-.stat-icon {
-  width: 48px;
-  height: 48px;
-  border-radius: 10px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-.stat-value {
-  font-size: 24px;
-  font-weight: 700;
-  line-height: 1.2;
-}
-.stat-label {
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-  margin-top: 2px;
-}
 .mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12px;

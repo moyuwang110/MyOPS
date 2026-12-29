@@ -1,20 +1,13 @@
 <template>
   <div class="page-container">
-    <h2 class="page-title">总览仪表盘</h2>
-
-    <el-row :gutter="14">
-      <el-col :xs="12" :sm="8" :md="4" v-for="c in statCards" :key="c.label">
-        <el-card shadow="hover" class="stat-card stat-card-link" @click="go(c.to)">
-          <div class="stat-icon" :style="{ background: c.bg, color: c.color }">
-            <el-icon :size="22"><component :is="c.icon" /></el-icon>
-          </div>
-          <div class="stat-body">
-            <div class="stat-value">{{ c.value }}</div>
-            <div class="stat-label">{{ c.label }}</div>
-          </div>
-        </el-card>
-      </el-col>
-    </el-row>
+    <div class="ops-heading">
+      <div><h2 class="page-title">总览仪表盘</h2><span class="text-muted">告警趋势、系统集成与主机资源</span></div>
+      <div class="ops-actions">
+        <el-button v-if="auth.has('log.view')" @click="router.push('/apm')">服务拓扑</el-button>
+        <el-button type="primary" :loading="refreshing" @click="refresh">刷新</el-button>
+      </div>
+    </div>
+    <StatStrip :items="statCards" />
 
     <el-card shadow="never" style="margin-top: 14px">
       <template #header>
@@ -159,6 +152,10 @@
 </template>
 
 <script setup>
+import StatStrip from '../components/StatStrip.vue'
+import {useAuthStore} from '../stores/auth'
+const auth=useAuthStore()
+const refreshing=ref(false)
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -378,44 +375,16 @@ async function closeAlert(row) {
   }
 }
 
-onMounted(() => {
-  load()
-  loadHostUsage()
-})
+async function refresh() {
+  if (refreshing.value) return
+  refreshing.value = true
+  try { await Promise.allSettled([load(), loadHostUsage()]) }
+  finally { refreshing.value = false }
+}
+onMounted(refresh)
 </script>
 
 <style scoped>
-.stat-card :deep(.el-card__body) {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 18px;
-}
-.stat-card-link {
-  cursor: pointer;
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
-}
-.stat-card-link:hover {
-  transform: translateY(-2px);
-}
-.stat-icon {
-  width: 46px;
-  height: 46px;
-  border-radius: 10px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-.stat-value {
-  font-size: 24px;
-  font-weight: 700;
-  line-height: 1.2;
-}
-.stat-label {
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-}
 .top-card {
   margin-bottom: 14px;
 }
@@ -464,9 +433,5 @@ onMounted(() => {
 .integration-name {
   font-size: 13px;
   font-weight: 500;
-}
-@media (max-width: 768px) {
-  .stat-card :deep(.el-card__body) { padding: 12px; }
-  .stat-value { font-size: 20px; }
 }
 </style>

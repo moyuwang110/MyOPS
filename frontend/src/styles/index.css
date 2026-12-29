@@ -126,3 +126,49 @@ body {
     font-size: 12px;
   }
 }
+
+/* 共用页面节奏，保留监控大屏与登录页独立布局 */
+.main-content .page-container {
+  --el-card-border-radius: 12px;
+  min-width: 0;
+  padding: clamp(14px, 1.55vw, 28px);
+}
+.main-content .page-title { font-size: 20px; line-height: 1.45; letter-spacing: .02em; }
+.main-content .page-head,
+.ops-heading,
+.ops-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.main-content .page-head, .ops-heading { justify-content: space-between; margin-bottom: 16px; }
+.main-content .page-head .page-title, .ops-heading .page-title { margin: 0; }
+.ops-heading .text-muted { display: block; margin-top: 5px; }
+.ops-actions .el-button + .el-button { margin-left: 0; }
+.workbench .ops-heading { margin-bottom: 0; }
+.main-content .el-card { border-radius: 12px; min-width: 0; }
+.main-content .el-card__header { padding: 15px 18px; }
+.main-content .card-header-flex, .main-content .panel-title { flex-wrap: wrap; gap: 8px; }
+.main-content .card-header-flex > span:first-child { font-size: 15px; font-weight: 600; }
+.main-content .el-table {
+  --el-table-header-bg-color: var(--el-fill-color-light);
+  --el-table-header-text-color: var(--el-text-color-regular);
+  --el-table-row-hover-bg-color: var(--el-color-primary-light-9);
+  font-variant-numeric: tabular-nums;
+}
+.main-content .toolbar { row-gap: 10px; }
+.main-content .toolbar .el-button + .el-button { margin-left: 0; }
+.main-content .pager { overflow-x: auto; justify-content: safe flex-end; }
+.main-content .workbench > .el-row { row-gap: 14px; }
+.main-content .workbench > .el-card { flex-shrink: 0; }
+.side-menu { --el-menu-item-height: 44px; --el-menu-sub-item-height: 40px; padding-block: 6px; }
+.side-menu .el-menu-item.is-active {
+  background: var(--el-color-primary-light-9);
+  box-shadow: inset 3px 0 var(--el-color-primary);
+  font-weight: 600;
+}
+.side-menu .el-sub-menu.is-active > .el-sub-menu__title { color: var(--el-color-primary); }
+@media (max-width: 768px) {
+  .main-content .page-container { padding: 10px; }
+  .main-content .page-title { font-size: 18px; }
+  .main-content .el-card__body, .main-content .el-card__header { padding: 12px; }
+  .main-content .toolbar > :is(.el-select,.el-input,.el-date-editor) { width: 100% !important; min-width: 0; }
+  .main-content .el-pagination { flex-wrap: wrap; gap: 5px; }
+  .main-content .el-form--inline .el-form-item { margin-right: 8px; max-width: 100%; }
+}

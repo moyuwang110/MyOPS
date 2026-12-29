@@ -4,7 +4,7 @@
 
 <script setup>
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import * as echarts from 'echarts'
+
 import { useThemeStore } from '../stores/theme'
 
 const props = defineProps({
@@ -14,6 +14,7 @@ const props = defineProps({
 
 const el = ref(null)
 let chart = null
+let observer, frame
 const theme = useThemeStore()
 
 function render() {
@@ -30,17 +31,24 @@ function resize() {
   chart && chart.resize()
 }
 
-onMounted(() => {
+onMounted(async () => {
+  const echarts = await import('echarts')
+  if (!el.value) return
   chart = echarts.init(el.value, null, { renderer: 'canvas' })
   render()
-  window.addEventListener('resize', resize)
+  observer = new ResizeObserver(() => {
+    cancelAnimationFrame(frame)
+    frame = requestAnimationFrame(resize)
+  })
+  observer.observe(el.value)
 })
 
 watch(() => props.option, render, { deep: true })
 watch(() => theme.isDark, render)
 
 onBeforeUnmount(() => {
-  window.removeEventListener('resize', resize)
+  observer?.disconnect()
+  cancelAnimationFrame(frame)
   chart && chart.dispose()
   chart = null
 })
