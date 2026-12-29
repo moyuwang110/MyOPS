@@ -29,6 +29,32 @@ router = APIRouter(prefix="/dashboard", tags=["dashboard"],
                    dependencies=[Depends(get_current_user)])
 
 
+async def _integration_status(db: AsyncSession) -> list[dict]:
+    integrations: list[dict] = []
+    labels = {
+        "zabbix": "Zabbix", "llm": "大模型",
+        "log_platform": "日志平台", "notify_channel": "通知渠道",
+    }
+    for cfg in await list_configs(db):
+        integrations.append({
+            "type": cfg.type,
+            "type_label": labels.get(cfg.type, cfg.type),
+            "provider": cfg.provider,
+            "name": cfg.name,
+            "enabled": cfg.enabled,
+            "is_default": cfg.is_default,
+            "last_test_ok": cfg.last_test_ok,
+            "last_test_at": to_iso(cfg.last_test_at),
+            "last_test_message": cfg.last_test_message,
+        })
+    return integrations
+
+
+@router.get("/integrations", summary="工作台集成状态")
+async def integration_status(db: AsyncSession = Depends(get_db)) -> dict:
+    return {"integrations": await _integration_status(db)}
+
+
 @router.get("/summary", summary="总览：告警统计/分析成功率/最新告警/集成状态")
 async def summary(
     min_severity: int = Query(0, ge=0, le=5, description="仅统计不低于该级别的告警（0-5）"),
@@ -41,10 +67,12 @@ async def summary(
         if min_severity > 0 else None
     )
 
-    base = select(Alert).where(Alert.occurred_at >= since)
+    base = select(Alert.severity, Alert.status, Alert.occurred_at, Alert.analysis_status).where(
+        Alert.occurred_at >= since
+    )
     if severity_labels:
         base = base.where(Alert.severity.in_(severity_labels))
-    alerts_24h = (await db.execute(base)).scalars().all()
+    alerts_24h = (await db.execute(base)).all()
 
     severity_dist: dict[str, int] = {}
     status_dist = {"problem": 0, "resolved": 0}
@@ -128,23 +156,7 @@ async def summary(
         select(func.count()).select_from(Report)
     )).scalar() or 0
 
-    integrations: list[dict] = []
-    labels = {
-        "zabbix": "Zabbix", "llm": "大模型",
-        "log_platform": "日志平台", "notify_channel": "通知渠道",
-    }
-    for cfg in await list_configs(db):
-        integrations.append({
-            "type": cfg.type,
-            "type_label": labels.get(cfg.type, cfg.type),
-            "provider": cfg.provider,
-            "name": cfg.name,
-            "enabled": cfg.enabled,
-            "is_default": cfg.is_default,
-            "last_test_ok": cfg.last_test_ok,
-            "last_test_at": to_iso(cfg.last_test_at),
-            "last_test_message": cfg.last_test_message,
-        })
+    integrations = await _integration_status(db)
 
     try:
         asset_stats = await asset_service.stats(db)
@@ -199,7 +211,8 @@ async def trends(
             "day_start": day_start,
             "day_end": day_start + timedelta(days=1),
             "total": 0,
-            "crit": 0,  # 灾难 + 严重
+            "灾难": 0,
+            "严重": 0,
             "gen": 0,   # 一般严重
             "warn": 0,  # 警告
             "resolved": 0,
@@ -213,12 +226,14 @@ async def trends(
     )
     # 近 8 天拉全量（避免恢复时间跨天的告警漏掉）
     since = now - timedelta(days=8)
-    query = select(Alert).where(
+    query = select(
+        Alert.occurred_at, Alert.created_at, Alert.host, Alert.severity, Alert.status, Alert.recovered_at,
+    ).where(
         func.coalesce(Alert.occurred_at, Alert.created_at) >= since
     )
     if severity_labels:
         query = query.where(Alert.severity.in_(severity_labels))
-    all_alerts = (await db.execute(query)).scalars().all()
+    all_alerts = (await db.execute(query)).all()
 
     # 填充日桶
     for a in all_alerts:
@@ -238,7 +253,7 @@ async def trends(
         bucket["hosts"].add(a.host or "")
         sev = a.severity or "未分类"
         if sev in ("灾难", "严重"):
-            bucket["crit"] += 1
+            bucket[sev] += 1
         elif sev == "一般严重":
             bucket["gen"] += 1
         elif sev == "警告":
@@ -258,7 +273,7 @@ async def trends(
         {
             "date": b["date"],
             "total": b["total"],
-            "crit": b["crit"],
+            "crit": b["灾难"] + b["严重"],
             "gen": b["gen"],
             "warn": b["warn"],
         }
@@ -267,27 +282,13 @@ async def trends(
     severity_trend_day = [
         {
             "date": b["date"],
-            "灾难": 0,  # 这俩可能不在 min_severity≥3 里？不，都在，crit已经合并，这里拆分
-            "严重": 0,
+            "灾难": b["灾难"],
+            "严重": b["严重"],
             "一般严重": b["gen"],
             "警告": b["warn"],
         }
         for b in day_buckets
     ]
-    # 拆分 crit 到灾难/严重：需要再统计一次
-    for i, a in enumerate(all_alerts):
-        occurred = a.occurred_at or a.created_at
-        if occurred is None:
-            continue
-        for j, b in enumerate(day_buckets):
-            if b["day_start"] <= occurred < b["day_end"]:
-                sev = a.severity or "未分类"
-                if sev == "灾难":
-                    severity_trend_day[j]["灾难"] += 1
-                elif sev == "严重":
-                    severity_trend_day[j]["严重"] += 1
-                break
-
     recovery_rate_trend_day = []
     host_alert_trend_day = []
     for b in day_buckets:
@@ -297,12 +298,9 @@ async def trends(
         recovery_rate_trend_day.append({"date": b["date"], "rate": rate, "resolved": resolved, "total": total})
         host_alert_trend_day.append({"date": b["date"], "hosts": len(b["hosts"]) - (1 if "" in b["hosts"] else 0)})
 
-    # 近 24 小时小时桶（复用 summary 逻辑，只拉近 24h 的≥min_severity告警）
+    # 复用同一批已按严重级别筛选的记录，小时桶仍只使用实际发生时间。
     since_24h = now - timedelta(hours=24)
-    query_24h = select(Alert).where(Alert.occurred_at >= since_24h)
-    if severity_labels:
-        query_24h = query_24h.where(Alert.severity.in_(severity_labels))
-    alerts_24h = (await db.execute(query_24h)).scalars().all()
+    alerts_24h = (a for a in all_alerts if a.occurred_at and a.occurred_at >= since_24h)
 
     end_hour = now.replace(minute=0, second=0, microsecond=0)
     hour_buckets: list[dict] = []
@@ -311,8 +309,6 @@ async def trends(
         hour_buckets.append({"hour": hour_start.strftime("%H:00"), "total": 0, "problem": 0})
     index_base = end_hour - timedelta(hours=23)
     for a in alerts_24h:
-        if a.occurred_at is None:
-            continue
         offset = int((a.occurred_at - index_base).total_seconds() // 3600)
         if 0 <= offset < len(hour_buckets):
             hour_buckets[offset]["total"] += 1

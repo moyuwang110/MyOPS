@@ -124,6 +124,16 @@ async def test_report_list_export_and_dashboard(client, auth_headers, monkeypatc
     assert body["analysis"]["success_rate"] == 100.0
     kinds = {i["type"] for i in body["integrations"]}
     assert {"zabbix", "llm"} <= kinds
+    status = await client.get("/api/v1/dashboard/integrations", headers=auth_headers)
+    assert status.json() == {"integrations": body["integrations"]}
+    trends = await client.get("/api/v1/dashboard/trends", headers=auth_headers,
+                              params={"min_severity": 0})
+    trend = trends.json()
+    for day, severity in zip(trend["alert_trend_day"], trend["severity_trend_day"], strict=True):
+        assert day["crit"] == severity["灾难"] + severity["严重"]
+    hours = trend["alert_trend_hour"]
+    assert len(hours) == 24
+    assert sum(h["total"] for h in hours) == 1
     assert len(body["latest_alerts"]) == 1
 
 

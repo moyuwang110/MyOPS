@@ -150,7 +150,6 @@ import { computed, onMounted, ref } from 'vue'
 import { useAlertActions } from '../composables/useAlertActions'
 import { useRouter } from 'vue-router'
 import api from '../utils/api'
-import { getDashboardSummary } from '../utils/dashboard'
 import { fmtTime, severityTag } from '../utils/format'
 
 const router = useRouter()
@@ -218,7 +217,7 @@ async function loadReports() {
 
 async function loadIntegrations() {
   try {
-    const { data } = await getDashboardSummary()
+    const { data } = await api.get('/dashboard/integrations')
     integrations.value = data.integrations || []
   } catch {
     integrations.value = []
