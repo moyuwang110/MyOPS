@@ -138,17 +138,13 @@ const menus = [
     children: [
       { title: '告警工作台', icon: 'AlarmClock', path: '/workbench', perm: 'alert.view' },
       { title: '告警管理', icon: 'List', path: '/alerts', perm: 'alert.view' },
-      { title: 'Zabbix 未恢复问题', icon: 'Warning', path: '/monitoring/problems', perm: 'alert.view' },
       { title: 'AI 分析报告', icon: 'Document', path: '/reports', perm: 'report.view' },
     ],
   },
   {
     title: '监控中心', icon: 'Monitor',
     children: [
-      { title: '主机监控', icon: 'Monitor', path: '/monitoring/hosts', perm: 'alert.view' },
-      { title: '监控项查询', icon: 'Search', path: '/monitoring', perm: 'alert.view' },
       { title: '应用性能与服务拓扑', icon: 'Share', path: '/apm', perm: 'log.view' },
-      { title: 'APM 监控对象', icon: 'Setting', path: '/apm/objects', perm: 'config.edit' },
       { title: '虚拟化监控', icon: 'Cpu', path: '/vms', perm: 'asset.view' },
     ],
   },
@@ -181,13 +177,8 @@ const menus = [
   {
     title: '系统管理', icon: 'Setting',
     children: [
-      { title: 'Zabbix', icon: 'Link', path: '/settings/zabbix', perm: 'config.view' },
-      { title: '大模型', icon: 'ChatDotRound', path: '/settings/llm', perm: 'config.view' },
-      { title: '日志平台', icon: 'Memo', path: '/settings/logs', perm: 'config.view' },
-      { title: 'VMware vCenter', icon: 'Cpu', path: '/settings/vmware', perm: 'config.view' },
-      { title: '通知渠道', icon: 'Message', path: '/settings/notify', perm: 'config.view' },
-      { title: '分析参数', icon: 'Operation', path: '/settings/system', perm: 'config.view' },
-      { title: 'AD 域认证', icon: 'User', path: '/settings/ad', perm: 'config.view' },
+      { title: '系统配置', icon: 'Setting', path: '/settings/zabbix', perm: 'config.view' },
+      { title: 'APM 监控对象', icon: 'Setting', path: '/apm/objects', perm: 'config.edit' },
       { title: 'AI 分析 Agent', icon: 'MagicStick', path: '/agents', perm: 'config.view' },
       { title: '用户与权限', icon: 'UserFilled', path: '/users', perm: 'user.manage' },
     ],
@@ -207,9 +198,18 @@ const visibleMenus = computed(() => {
 })
 
 const destination = ref('')
-const shortcuts = computed(() => visibleMenus.value.flatMap(group => group.children
-  ? group.children.map(item => ({path:item.path,label:group.title+' / '+item.title}))
-  : [{path:group.path,label:group.title}]))
+const settingsTabs = router.getRoutes().find(r => r.name === 'settings')?.meta.children || []
+const shortcuts = computed(() => visibleMenus.value.flatMap(group => {
+  if (!group.children) return [{ path: group.path, label: group.title }]
+  return group.children.flatMap(item => {
+    if (item.path === '/settings/zabbix') {
+      return settingsTabs.map(tab => ({
+        path: '/settings/' + tab.path, label: '系统管理 / 系统配置 / ' + tab.title,
+      }))
+    }
+    return [{ path: item.path, label: group.title + ' / ' + item.title }]
+  })
+}))
 function jump(path) {
   destination.value = ''
   if (path) router.push(path)
@@ -220,10 +220,7 @@ const activeMenu = computed(() => {
   if (route.path.startsWith('/reports')) return '/reports'
   if (route.path.startsWith('/kb')) return '/kb'
   if (route.path.startsWith('/assets')) return route.path
-  if (route.path.startsWith('/settings')) {
-    const tab = route.params.tab || 'zabbix'
-    return `/settings/${tab}`
-  }
+  if (route.path.startsWith('/settings')) return '/settings/zabbix'
   return route.path
 })
 

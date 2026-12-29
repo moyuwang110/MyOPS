@@ -196,7 +196,7 @@ const statCards = computed(() => [
   { label: '24 小时告警', value: summary.total_24h, icon: 'Bell', color: '#409eff', bg: 'rgba(64,158,255,.12)', to: '/alerts' },
   { label: '分析成功率', value: summary.analysis.success_rate == null ? '-' : `${summary.analysis.success_rate}%`, icon: 'CircleCheck', color: '#67c23a', bg: 'rgba(103,194,58,.12)', to: '/reports' },
   { label: '待处理告警', value: summary.status_dist.problem || 0, icon: 'Warning', color: '#f56c6c', bg: 'rgba(245,108,108,.12)', to: '/alerts' },
-  { label: '受监控主机', value: hostUsage.available ? hostUsage.host_total : '-', icon: 'Monitor', color: '#909399', bg: 'rgba(144,147,153,.12)', to: '/monitoring/hosts' },
+  { label: '受监控主机', value: hostUsage.available ? hostUsage.host_total : '-', icon: 'Monitor', color: '#909399', bg: 'rgba(144,147,153,.12)' },
   { label: '分析报告', value: summary.report_total ?? 0, icon: 'Document', color: '#9b59b6', bg: 'rgba(155,89,182,.12)', to: '/reports' },
   { label: '启用集成', value: enabledCount.value, icon: 'Connection', color: '#e6a23c', bg: 'rgba(230,162,60,.12)', to: '/settings' },
 ])

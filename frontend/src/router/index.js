@@ -82,7 +82,7 @@ const routes = [
         name: 'settings',
         component: () => import('../views/settings/SettingsView.vue'),
         meta: {
-          title: '系统管理', icon: 'Setting',
+          title: '系统配置', icon: 'Setting',
           children: [
             { path: 'zabbix', title: 'Zabbix' },
             { path: 'llm', title: '大模型' },
