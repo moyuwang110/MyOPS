@@ -132,42 +132,35 @@ const profileForm = reactive({ username: '', avatar: '' })
 const pwdForm = reactive({ oldPassword: '', newPassword: '', confirmPassword: '' })
 
 const menus = [
-  { title: '总览仪表盘', icon: 'Odometer', path: '/dashboard', perm: 'alert.view' },
-  { title: '监控大屏', icon: 'DataBoard', path: '/screen', perm: 'alert.view' },
-  {
-    title: '工作台', icon: 'Platform',
-    children: [
-      { title: 'AI 分析报告', icon: 'Document', path: '/reports', perm: 'report.view' },
-      { title: '运维知识库', icon: 'Collection', path: '/kb', perm: 'kb.view' },
-    ],
-  },
-  {
-    title: '监控中心', icon: 'Monitor',
-    children: [
-      { title: 'Zabbix 主机', icon: 'Monitor', path: '/monitoring/hosts', perm: 'alert.view' },
-      { title: '监控项查询', icon: 'Search', path: '/monitoring', perm: 'alert.view' },
-      { title: 'Zabbix 未恢复问题', icon: 'Warning', path: '/monitoring/problems', perm: 'alert.view' },
-      { title: 'Vcenter', icon: 'Cpu', path: '/vms', perm: 'asset.view' },
-    ],
-  },
+  { title: '运维首页', icon: 'Odometer', path: '/dashboard', perm: 'alert.view' },
   {
     title: '告警中心', icon: 'Bell',
     children: [
       { title: '告警工作台', icon: 'AlarmClock', path: '/workbench', perm: 'alert.view' },
       { title: '告警管理', icon: 'List', path: '/alerts', perm: 'alert.view' },
+      { title: 'Zabbix 未恢复问题', icon: 'Warning', path: '/monitoring/problems', perm: 'alert.view' },
+      { title: 'AI 分析报告', icon: 'Document', path: '/reports', perm: 'report.view' },
+    ],
+  },
+  {
+    title: '监控中心', icon: 'Monitor',
+    children: [
+      { title: '主机监控', icon: 'Monitor', path: '/monitoring/hosts', perm: 'alert.view' },
+      { title: '监控项查询', icon: 'Search', path: '/monitoring', perm: 'alert.view' },
+      { title: '应用性能与服务拓扑', icon: 'Share', path: '/apm', perm: 'log.view' },
+      { title: 'APM 监控对象', icon: 'Setting', path: '/apm/objects', perm: 'config.edit' },
+      { title: '虚拟化监控', icon: 'Cpu', path: '/vms', perm: 'asset.view' },
     ],
   },
   {
     title: '资产中心', icon: 'Coin',
     children: [
-      { title: '资产列表', icon: 'Files', path: '/assets', perm: 'asset.view' },
+      { title: '资产台账', icon: 'Files', path: '/assets', perm: 'asset.view' },
       { title: '类型与属性', icon: 'Grid', path: '/assets/types', perm: 'asset.view' },
-      { title: '关系拓扑', icon: 'Share', path: '/assets/topology', perm: 'asset.view' },
+      { title: '资产拓扑', icon: 'Share', path: '/assets/topology', perm: 'asset.view' },
       { title: '变更记录', icon: 'Tickets', path: '/assets/changes', perm: 'asset.view' },
+      { title: 'IP 地址管理', icon: 'Connection', path: '/ipam', perm: 'asset.view' },
     ],
-  },
-  {
-    title: '应用性能', icon: 'TrendCharts', children: [{ title: '服务拓扑', icon: 'Share', path: '/apm', perm: 'log.view' }, {title:'监控对象',icon:'Setting',path:'/apm/objects',perm:'config.edit'}],
   },
   {
     title: '日志中心', icon: 'Notebook',
@@ -176,6 +169,7 @@ const menus = [
       { title: '日志分析', icon: 'DataAnalysis', path: '/logs/analysis', perm: 'log.view' },
     ],
   },
+  { title: '运维知识库', icon: 'Collection', path: '/kb', perm: 'kb.view' },
   {
     title: '报表中心', icon: 'DataAnalysis',
     children: [
@@ -183,14 +177,9 @@ const menus = [
       { title: '服务器运行分析', icon: 'TrendCharts', path: '/report-output/runtime', perm: 'report.view' },
     ],
   },
+  { title: '可视化大屏', icon: 'DataBoard', path: '/screen', perm: 'alert.view' },
   {
-    title: '运维工具箱', icon: 'Tools',
-    children: [
-      { title: 'IPAM 管理', icon: 'Connection', path: '/ipam', perm: 'asset.view' },
-    ],
-  },
-  {
-    title: '系统配置', icon: 'Setting',
+    title: '系统管理', icon: 'Setting',
     children: [
       { title: 'Zabbix', icon: 'Link', path: '/settings/zabbix', perm: 'config.view' },
       { title: '大模型', icon: 'ChatDotRound', path: '/settings/llm', perm: 'config.view' },
