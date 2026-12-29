@@ -60,6 +60,8 @@ const routes = [
       { path: 'assets/changes', name: 'assets-changes', component: () => import('../views/assets/AssetChangeView.vue'), meta: { title: '变更记录', icon: 'Tickets' } },
       { path: 'cmdb', redirect: '/assets' },
       { path: 'logs', name: 'logs', component: () => import('../views/logs/LogQueryView.vue'), meta: { title: '日志查询', icon: 'Tickets' } },
+      { path:'apm/objects',name:'apm-objects',component:()=>import('../views/ApmObjects.vue'),meta:{title:'监控对象',perm:'config.edit'} },
+      { path: 'apm', name: 'apm', component: () => import('../views/ApmView.vue'), meta: { title: '应用性能', icon: 'Share', perm: 'log.view' } },
       { path: 'logs/analysis', name: 'log-analysis', component: () => import('../views/logs/LogAnalysisView.vue'), meta: { title: '日志分析', icon: 'DataAnalysis' } },
       { path: 'report-output', name: 'report-output', component: () => import('../views/ReportOutputView.vue'), meta: { title: '报表输出', icon: 'Printer' } },
       { path: 'report-output/runtime', name: 'report-runtime', component: () => import('../views/monitoring/RuntimeView.vue'), meta: { title: '服务器运行分析', icon: 'TrendCharts' } },

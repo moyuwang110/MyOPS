@@ -251,6 +251,21 @@
                     :image-size="60" />
         </el-card>
 
+        <el-card ref="apmCard" v-if="metricCtx.apm" class="panel" shadow="never">
+          <div class="panel-title">应用调用证据 · 告警时间窗</div>
+          <el-table :data="metricCtx.apm.rows" :empty-text="metricCtx.apm.reason" size="small" max-height="340">
+            <el-table-column prop="name" label="应用" width="110"/>
+            <el-table-column prop="route" label="接口" min-width="170" show-overflow-tooltip/>
+            <el-table-column prop="target" label="目标" width="125" show-overflow-tooltip/>
+            <el-table-column prop="operation" label="操作" width="85"/>
+            <el-table-column prop="n" label="调用" width="72"/>
+            <el-table-column prop="errors" label="失败" width="65"/>
+            <el-table-column prop="p95" label="P95 毫秒" width="95"/>
+            <el-table-column prop="sample" label="样本时间" width="165"/>
+            <el-table-column prop="trace" label="链路编号" min-width="140" show-overflow-tooltip/>
+          </el-table>
+        </el-card>
+
         <el-card ref="metricCard" shadow="never" class="panel">
           <div class="panel-title">
             <el-icon><TrendCharts /></el-icon> 指标趋势（{{ isPreview ? '告警前 5 分钟' : '告警时刻前后窗口' }}）
@@ -342,7 +357,7 @@
                    :class="{ active: activeEvidence === i }"
                    @click="locate(e)">
                 <el-tag size="small" :type="e.type === 'metric' ? 'warning' : 'primary'" effect="plain" style="margin-right:6px">
-                  {{ e.type || '-' }}
+                  {{ ({apm:'应用',metric:'指标',log:'日志'})[e.type] || e.type }}
                 </el-tag>
                 <span class="evidence-ref mono">{{ e.ref || '' }}</span>
                 <div class="text-muted evidence-summary">{{ e.summary || e }}</div>
@@ -510,6 +525,7 @@ const selectedAgentId = ref(null)
 const report = ref(null)
 const notifications = ref([])
 const channelOptions = ref([])
+const apmCard = ref()
 const metricCard = ref()
 const vmware = reactive({ matched: false, vm: null, reason: '', match_type: '' })
 const vmwareLoading = ref(false)
@@ -901,6 +917,10 @@ async function doNotify() {
 function locate(ev) {
   const type = ev.type
   const ref = String(ev.ref || '')
+  if (type === 'apm') {
+    apmCard.value?.$el?.scrollIntoView({behavior:'smooth',block:'center'})
+    return
+  }
   if (type === 'metric') {
     metricCard.value?.$el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     const target = series.value.find((s) => ref.includes(s.name) || s.name.includes(ref.replace(/^.*?\s/, '')))

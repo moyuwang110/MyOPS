@@ -1,14 +1,54 @@
 name: itops
 
 services:
+  apm-db:
+    image: clickhouse/clickhouse-server@sha256:4a435aa6aa3ef2b836a9d55196a0e85f22a113627ecc0f056e283d575ae9ccc4
+    restart: unless-stopped
+    networks: [apm]
+    mem_limit: 6g
+    cpus: 4
+    environment:
+      CLICKHOUSE_USER: apm_admin
+      CLICKHOUSE_PASSWORD_FILE: /run/admin-password
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    volumes:
+      - itops-apm:/var/lib/clickhouse
+      - /etc/myops-ch/admin:/run/admin-password:ro
+      - /etc/myops-ch/app:/run/app-password:ro
+      - ./apm/init.sh:/docker-entrypoint-initdb.d/01-schema.sh:ro
+    logging:
+      options: {max-size: 10m, max-file: "3"}
+  apm-receiver:
+    image: itops-backend:latest
+    command: ["python","-m","app.apm_receiver"]
+    restart: unless-stopped
+    mem_limit: 512m
+    networks: [default, apm]
+    ports:
+      - "${APM_BIND:-127.0.0.1}:4317:4317"
+      - "${APM_BIND:-127.0.0.1}:4318:4318"
+    volumes:
+      - /etc/myops-ch/app:/run/app-password:ro
+      - /etc/myops-ch/tls:/tls:ro
+      - /etc/myops-ch/state:/var/lib/myops-apm
+    healthcheck:
+      test: ["CMD","python","-c","import socket; [socket.create_connection(('127.0.0.1',p),2).close() for p in (4317,4318)]"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
   backend:
     build: ./backend
     image: itops-backend:latest
+    command: ["uvicorn","app.apm:app","--host","0.0.0.0","--port","8000","--proxy-headers","--forwarded-allow-ips=*"]
+    networks: [default, apm]
     restart: unless-stopped
     env_file:
       - .env
     volumes:
       - itops-data:/app/data
+      - /etc/myops-ch/state:/var/lib/myops-apm
+      - /etc/myops-ch/app:/run/app-password:ro
     expose:
       - "8000"
     # 启用 PostgreSQL profile 时依赖数据库健康
@@ -60,6 +100,11 @@ services:
       retries: 5
 
 volumes:
+  itops-apm:
   itops-data:
   itops-pgdata:
   itops-o2data:
+
+networks:
+  apm:
+    internal: true

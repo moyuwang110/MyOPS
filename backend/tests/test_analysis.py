@@ -134,6 +134,13 @@ async def test_full_analysis_with_evidence(client, auth_headers, monkeypatch,
     await client.post("/api/v1/configs", json=_llm_config(), headers=auth_headers)
     await client.post("/api/v1/configs", json=_openobserve_config(), headers=auth_headers)
 
+    from app import apm_store
+    def sample(host, hid, start, end):
+        assert start < end
+        return {"rows": [dict(name="测试服务", route="/api/demo", operation="SELECT",
+            target="PostgreSQL", n=14, errors=2, p95=610, sample="2026-01-01 10:00:00",
+            trace="demo-trace", kind="db")]}
+    monkeypatch.setattr(apm_store, "evidence", sample)
     captured = {}
 
     async def fake_chat(self, messages, json_mode=False, max_tokens=None):
@@ -157,10 +164,13 @@ async def test_full_analysis_with_evidence(client, auth_headers, monkeypatch,
     # 日志证据
     assert report["log_context"]["platforms"][0]["provider"] == "openobserve"
     assert "timeout" in report["log_context"]["logs"][0]["message"]
-    # Prompt 含两类证据段
+    assert report["metric_context"]["apm"]["rows"][0]["errors"] == 2
+    assert "demo-trace" in report["markdown"]
+    # 三类证据进入同一分析请求
     user_content = captured["messages"][1]["content"]
     assert "【监控指标趋势】" in user_content
     assert "【相关日志】" in user_content
+    assert "【应用调用】" in user_content and "demo-trace" in user_content
     assert captured["json_mode"] is True
     # Markdown 章节
     assert "证据链" in report["markdown"] and "处置建议" in report["markdown"]

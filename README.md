@@ -1,7 +1,7 @@
 # MYOPS 运维平台
 
 <p align="center">
-  <strong>告警接入 · AI 根因分析 · 自动处置 · 资产台账 · 监控报表</strong><br/>
+  <strong>应用性能 · 服务拓扑 · AI 根因分析 · 自动处置 · 资产台账 · 监控报表</strong><br/>
   把「发现问题 → 定位根因 → 处置闭环 → 复盘沉淀」收进一个界面
 </p>
 
@@ -31,10 +31,17 @@ MYOPS 是一个**面向中小规模基础设施的自建运维平台**。它不�
 
 ---
 
+## 从告警定位到接口
+
+在「应用性能 → 监控对象」选择 HTTP 拨测或 OpenTelemetry 链路上报，绑定 Zabbix 主机。打开告警详情，可以对照同一时段的慢接口、数据库调用、主机指标和 OpenObserve 日志。报告保留调用次数、失败次数、P95 与样本链路编号。
+
+[查看接入与升级说明](apm/README.md) · [更新记录](CHANGELOG.md)
+
 ## 核心能力
 
 | 能力 | 一句话说明 | 亮点 |
 | --- | --- | --- |
+| **应用性能** | 服务拓扑、调用耗时与健康拨测 | OTLP/HTTP、gRPC、ClickHouse 独立存储、主机关联 |
 | **告警接入** | Zabbix Webhook + 60 秒定时兜底双通道 | 按 `event_id` 幂等；恢复报文不覆盖原始；去重/抑制/关联降噪 |
 | **AI 根因分析** | 四家大模型降级链 | MiniMax / DeepSeek / 豆包 / 通义千问；上下文聚合；结构化报告；JSON 失败自动修复重试 |
 | **自动处置** | 白名单 Runbook + 人工二次确认 | Ping / 重启 Agent / 清理临时文件 / 重启服务；全量审计落库；未配置脚本自动禁用 |
@@ -78,6 +85,10 @@ flowchart LR
         T3[资产同步 每日]
     end
 
+    Apps[应用探针] -->|OTLP| RX[链路接收与拨测]
+    RX --> CH[(ClickHouse)]
+    API --> CH
+    CH --> SVC
     DB[(SQLite / PostgreSQL)]
     UI -->|JWT / Cookie| API
     AD --> Z & VC & O2 & LLM & IM
@@ -214,6 +225,8 @@ cp .env.example .env
 #   ADMIN_PASSWORD   管理员初始密码
 #   JWT_SECRET_KEY   openssl rand -hex 32
 #   FERNET_KEY       python -c "from cryptography.fernet import Fernet;print(Fernet.generate_key().decode())"
+# 先将示例 IP 换为本机内网地址。若需远程接入，在 .env 设置相同的 APM_BIND
+sudo bash apm/prepare.sh 192.0.2.10
 docker compose up -d --build
 ```
 

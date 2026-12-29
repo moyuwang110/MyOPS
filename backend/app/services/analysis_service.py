@@ -112,6 +112,10 @@ async def _run_with_session(db: AsyncSession, alert_id: int,
             keywords=keywords,
         )
 
+        from app.apm_store import correlate
+        await correlate(metric_ctx, alert.host, getattr(alert,'host_id','') or metric_ctx.get('host_id'),
+                        center_ts-before*60, center_ts+after*60)
+
         # 2.5) 知识库匹配：相似历史事件与处理结果（检索失败不影响主流程）
         kb_matches: list[dict[str, Any]] = []
         try:

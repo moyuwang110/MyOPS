@@ -198,6 +198,9 @@ const menus = [
     ],
   },
   {
+    title: '应用性能', icon: 'TrendCharts', children: [{ title: '服务拓扑', icon: 'Share', path: '/apm', perm: 'log.view' }, {title:'监控对象',icon:'Setting',path:'/apm/objects',perm:'config.edit'}],
+  },
+  {
     title: '日志中心', icon: 'Notebook',
     children: [
       { title: '日志查询', icon: 'Tickets', path: '/logs', perm: 'log.view' },

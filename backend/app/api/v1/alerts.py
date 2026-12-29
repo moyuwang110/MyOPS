@@ -232,6 +232,8 @@ async def alert_preview(event_id: str, db: AsyncSession = Depends(get_db)) -> di
     log_ctx = await log_service.collect_alert_logs(
         db, host=host, start_ts=center_ts - PREVIEW_LOG_SECONDS, end_ts=center_ts,
         keywords=split_keywords(setting.log_keywords))
+    from app.apm_store import correlate
+    await correlate(metric_ctx, host, metric_ctx.get('host_id'),center_ts-PREVIEW_METRIC_MINUTES*60,center_ts)
     return {
         "metric_context": metric_ctx,
         "log_context": log_ctx,

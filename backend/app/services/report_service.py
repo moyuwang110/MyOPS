@@ -115,6 +115,14 @@ def render_markdown(alert: dict[str, Any], result: dict[str, Any],
     else:
         L.append("_无日志证据_")
 
+    apm = metric_ctx.get("apm", {})
+    L.extend(["", "## 八、应用调用证据（北京时间）"])
+    if not apm.get("rows"):
+        L.append(apm.get("reason") or "未取得应用证据")
+    for r in apm.get("rows", [])[:15]:
+        L.append(f"- {r['sample']} · {r['name']} · {r['route']} → {r['target']} {r['operation']} "
+                 f"· 调用 {r['n']} 次，失败 {r['errors']} 次，P95 {r['p95']} 毫秒 · 链路 `{r['trace']}`")
+
     return "\n".join(L)
 
 
