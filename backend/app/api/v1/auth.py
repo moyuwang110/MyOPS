@@ -29,7 +29,7 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
-@router.post("/login", summary="管理员登录")
+@router.post("/login", summary="用户登录")
 async def login(body: LoginRequest, request: Request, response: Response,
                 db: AsyncSession = Depends(get_db)) -> dict[str, object]:
     ip = _client_ip(request)
@@ -49,7 +49,7 @@ async def login(body: LoginRequest, request: Request, response: Response,
         )
         if info is None:
             raise BizError("用户名或密码错误", code="login_failed", http_status=401)
-        user = await ad_service.ensure_user(db, info, ad_cfg or {}, user)
+        user = await ad_service.ensure_user(db, info, ad_cfg or {})
         user.last_login_at = datetime.utcnow()
         await db.commit()
         await db.refresh(user)

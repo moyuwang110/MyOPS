@@ -236,7 +236,7 @@ sudo bash apm/prepare.sh 192.0.2.10
 docker compose up -d --build
 ```
 
-访问 `http://<服务器IP>:8080`，使用 `admin` 与 `.env` 中的密码登录。
+访问 `http://<服务器IP>:8080`，使用 `admin` 与 `.env` 中的密码登录。启用 AD 后，域用户可在同一页面输入域账号和密码。重复登录沿用已有域用户角色，域账号与本地账号同名时需联系管理员处理。
 
 内置日志平台 OpenObserve（默认端口 5080，账号密码可用 `ZO_ROOT_USER_EMAIL` / `ZO_ROOT_USER_PASSWORD` 覆盖），随主服务一并启动，无需额外命令：
 
@@ -272,7 +272,7 @@ npm run build
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| POST | `/auth/login` | 管理员登录，返回 JWT + 设置 httpOnly Cookie |
+| POST | `/auth/login` | 用户登录，返回 JWT + 设置 httpOnly Cookie |
 | GET | `/auth/me` | 当前登录用户 |
 | POST | `/auth/logout` | 退出登录（令牌入黑名单 + 清除 Cookie） |
 | PUT | `/auth/profile` | 修改管理员用户名与头像 |

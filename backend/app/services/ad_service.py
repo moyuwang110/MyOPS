@@ -16,13 +16,14 @@ import re
 import secrets
 from typing import Any
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import BizError
 from app.core.security import hash_password
 from app.models.auth import User
 from app.models.constants import AD_PROVIDER, CFG_AUTH
-from app.services import config_service, rbac_service
+from app.services import auth_service, config_service, rbac_service
 
 logger = logging.getLogger(__name__)
 
@@ -278,12 +279,10 @@ async def test_credentials(db: AsyncSession, username: str,
     return True, f"认证成功：{info['display_name']}（{info['username']}）", info
 
 
-async def ensure_user(db: AsyncSession, info: dict[str, Any], cfg: dict[str, Any],
-                      existing: User | None) -> User:
-    """按 AD 用户信息取本地账号：不存在则按配置自动建号，存在则刷新资料。"""
-    if existing is not None and not existing.enabled:
-        raise BizError("账号已被禁用，请联系管理员", code="forbidden", http_status=403)
-
+async def ensure_user(db: AsyncSession, info: dict[str, Any], cfg: dict[str, Any]) -> User:
+    """按域控返回的账号同步资料，由登录接口统一提交。"""
+    username = info["username"]
+    existing = await auth_service.get_user_by_username(db, username)
     if existing is None:
         if not cfg.get("auto_create", True):
             raise BizError("该域账号尚未开通，请联系管理员", code="forbidden",
@@ -301,16 +300,22 @@ async def ensure_user(db: AsyncSession, info: dict[str, Any], cfg: dict[str, Any
             email=info.get("email") or "",
             enabled=True,
         )
-        db.add(existing)
-        logger.info("AD 账号首次登录，已自动创建本地用户：%s（角色 %s）",
-                    existing.username, role)
-    elif existing.auth_source == "ad":
-        # 仅刷新 AD 来源账号的资料；本地账号（如超管）保留原有角色与资料
-        if info.get("display_name"):
-            existing.display_name = info["display_name"]
-        if info.get("email"):
-            existing.email = info["email"]
+        try:
+            async with db.begin_nested():
+                db.add(existing)
+                await db.flush()
+        except IntegrityError:
+            # 并发首次登录时，另一个请求可能已创建该账号。
+            existing = await auth_service.get_user_by_username(db, username)
+            if existing is None:
+                raise
 
-    await db.commit()
-    await db.refresh(existing)
+    if existing.auth_source != "ad":
+        raise BizError("域账号与本地账号同名，请联系管理员", code="forbidden", http_status=403)
+    if not existing.enabled:
+        raise BizError("账号已被禁用，请联系管理员", code="forbidden", http_status=403)
+    if info.get("display_name"):
+        existing.display_name = info["display_name"]
+    if info.get("email"):
+        existing.email = info["email"]
     return existing

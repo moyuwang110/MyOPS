@@ -167,3 +167,23 @@ def test_ad_username_guard():
     from app.services import ad_service
     cfg = {"server_url": "ldap://127.0.0.1:1", "timeout": 2}
     assert ad_service._authenticate_sync(cfg, "bad)(cn=*", "x") is None
+
+
+async def test_ad_repeat_login_and_local_collision(client, auth_headers, monkeypatch):
+    from app.services import ad_service
+
+    await _enable_ad(client, auth_headers)
+
+    async def authenticate(cfg, username, password):
+        return await _fake_authenticate()(cfg, username.lower(), password)
+
+    monkeypatch.setattr(ad_service, "authenticate", authenticate)
+    for name, status in (("alice", 200), ("alice", 200), ("ALICE", 200), ("ADMIN", 403)):
+        client.cookies.clear()
+        response = await client.post("/api/v1/auth/login",
+                                     json={"username": name, "password": "ad-pass"})
+        assert response.status_code == status
+        if status == 200:
+            me = (await client.get("/api/v1/auth/me")).json()
+            assert me["username"] == "alice"
+            assert me["role"] == "ops"
