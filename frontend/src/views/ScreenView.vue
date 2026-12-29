@@ -166,6 +166,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import api from '../utils/api'
+import { getDashboardSummary } from '../utils/dashboard'
 import EChart from '../components/EChart.vue'
 
 const router = useRouter()
@@ -575,7 +576,7 @@ async function loadAll() {
   try {
     const [tRes, sRes, hRes] = await Promise.all([
       api.get('/dashboard/trends', { params: { min_severity: MIN_SEVERITY } }),
-      api.get('/dashboard/summary', { params: { min_severity: MIN_SEVERITY } }),
+      getDashboardSummary({ min_severity: MIN_SEVERITY }),
       api.get('/dashboard/host-usage', { params: { top: 5 }, _silentError: true })
         .catch((e) => ({ data: { available: false, reason: e.response?.data?.message || '监控数据不可用' } })),
     ])

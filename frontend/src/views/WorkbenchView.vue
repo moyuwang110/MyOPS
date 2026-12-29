@@ -147,9 +147,10 @@ import {useAuthStore} from '../stores/auth'
 const auth=useAuthStore()
 const refreshing=ref(false)
 import { computed, onMounted, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { useAlertActions } from '../composables/useAlertActions'
 import { useRouter } from 'vue-router'
 import api from '../utils/api'
+import { getDashboardSummary } from '../utils/dashboard'
 import { fmtTime, severityTag } from '../utils/format'
 
 const router = useRouter()
@@ -217,70 +218,16 @@ async function loadReports() {
 
 async function loadIntegrations() {
   try {
-    const { data } = await api.get('/dashboard/summary')
+    const { data } = await getDashboardSummary()
     integrations.value = data.integrations || []
   } catch {
     integrations.value = []
   }
 }
 
-async function analyze(row) {
-  row._analyzing = true
-  try {
-    await api.post(`/alerts/${row.event_id}/analyze`)
-    ElMessage.success('分析任务已提交，正在后台执行…')
-    router.push(`/alerts/${row.event_id}`)
-  } catch (e) {
-    if (e.response?.data?.code === 'analysis_busy') {
-      ElMessage.warning('该告警正在分析中，进入工作台查看')
-      router.push(`/alerts/${row.event_id}`)
-    } else if (e.response?.data?.message) {
-      ElMessage.error(e.response.data.message)
-    }
-  } finally {
-    row._analyzing = false
-  }
-}
-
-async function acknowledge(row) {
-  row._acknowledging = true
-  try {
-    await api.post(`/alerts/${row.event_id}/acknowledge`)
-    ElMessage.success('已确认忽略该告警')
-    alerts.value = alerts.value.filter((r) => r.event_id !== row.event_id)
-    alertTotal.value = Math.max(0, alertTotal.value - 1)
-  } catch (e) {
-    if (e.response?.data?.message) {
-      ElMessage.error(e.response.data.message)
-    } else {
-      ElMessage.error('确认失败，请重试')
-    }
-  } finally {
-    row._acknowledging = false
-  }
-}
-
-async function wbAcknowledgeBatch() {
-  if (!wbSelectedIds.value.length) return
-  wbBatchLoading.value = true
-  try {
-    const { data } = await api.post('/alerts/acknowledge-batch', { event_ids: wbSelectedIds.value })
-    ElMessage.success(`已批量确认 ${data.acknowledged} 条告警`)
-    const removed = new Set(wbSelectedIds.value)
-    alerts.value = alerts.value.filter((r) => !removed.has(r.event_id))
-    alertTotal.value = Math.max(0, alertTotal.value - data.acknowledged)
-    wbSelectedIds.value = []
-    wbTableRef.value?.clearSelection()
-  } catch (e) {
-    if (e.response?.data?.message) {
-      ElMessage.error(e.response.data.message)
-    } else {
-      ElMessage.error('批量确认失败，请重试')
-    }
-  } finally {
-    wbBatchLoading.value = false
-  }
-}
+const { analyze, acknowledge, acknowledgeBatch: wbAcknowledgeBatch } = useAlertActions(
+  loadAlerts, wbSelectedIds, wbBatchLoading,
+)
 
 async function refresh(manual = false) {
   if (refreshing.value) return

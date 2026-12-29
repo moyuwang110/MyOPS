@@ -9,6 +9,7 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import BizError
+from app.core.network import parse_ipv4_network
 from app.core.timeutil import to_iso, utcnow
 from app.models.ipam import IPAddress, IPChangeLog, Subnet, Vlan
 from app.services import network_tool_service
@@ -185,12 +186,7 @@ async def list_subnets(db: AsyncSession) -> list[dict[str, Any]]:
 
 
 def _parse_cidr(cidr: str) -> ipaddress.IPv4Network:
-    try:
-        net = ipaddress.ip_network((cidr or "").strip(), strict=False)
-    except ValueError as exc:
-        raise BizError(f"无效的 CIDR：{cidr}", code="bad_request") from exc
-    if net.version != 4:
-        raise BizError("仅支持 IPv4 网段", code="bad_request")
+    net = parse_ipv4_network(cidr)
     if net.num_addresses > 65536:
         raise BizError("网段过大，最多支持 /16（65536 个地址）", code="bad_request")
     return net

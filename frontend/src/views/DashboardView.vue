@@ -160,6 +160,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '../utils/api'
+import { getDashboardSummary } from '../utils/dashboard'
 import EChart from '../components/EChart.vue'
 import { alertTag, analysisTag, severityTag } from '../utils/format'
 import { useThemeStore } from '../stores/theme'
@@ -333,7 +334,7 @@ const statusOption = computed(() => ({
 }))
 
 async function load() {
-  const { data } = await api.get('/dashboard/summary')
+  const { data } = await getDashboardSummary()
   Object.assign(summary, data)
 }
 

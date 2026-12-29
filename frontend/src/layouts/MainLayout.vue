@@ -137,7 +137,6 @@ const menus = [
   {
     title: '工作台', icon: 'Platform',
     children: [
-      { title: '告警工作台', icon: 'AlarmClock', path: '/workbench', perm: 'alert.view' },
       { title: 'AI 分析报告', icon: 'Document', path: '/reports', perm: 'report.view' },
       { title: '运维知识库', icon: 'Collection', path: '/kb', perm: 'kb.view' },
     ],
@@ -147,15 +146,15 @@ const menus = [
     children: [
       { title: 'Zabbix 主机', icon: 'Monitor', path: '/monitoring/hosts', perm: 'alert.view' },
       { title: '监控项查询', icon: 'Search', path: '/monitoring', perm: 'alert.view' },
-      { title: '未恢复问题', icon: 'Warning', path: '/monitoring/problems', perm: 'alert.view' },
+      { title: 'Zabbix 未恢复问题', icon: 'Warning', path: '/monitoring/problems', perm: 'alert.view' },
       { title: 'Vcenter', icon: 'Cpu', path: '/vms', perm: 'asset.view' },
     ],
   },
   {
     title: '告警中心', icon: 'Bell',
     children: [
-      { title: '告警列表', icon: 'List', path: '/alerts', perm: 'alert.view' },
-      { title: '已恢复告警', icon: 'CircleCheck', path: '/alerts/resolved', perm: 'alert.view' },
+      { title: '告警工作台', icon: 'AlarmClock', path: '/workbench', perm: 'alert.view' },
+      { title: '告警管理', icon: 'List', path: '/alerts', perm: 'alert.view' },
     ],
   },
   {
@@ -228,7 +227,6 @@ function jump(path) {
 }
 
 const activeMenu = computed(() => {
-  if (route.path.startsWith('/alerts/resolved')) return '/alerts/resolved'
   if (route.path.startsWith('/alerts')) return '/alerts'
   if (route.path.startsWith('/reports')) return '/reports'
   if (route.path.startsWith('/kb')) return '/kb'

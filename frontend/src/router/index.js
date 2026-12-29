@@ -22,7 +22,7 @@ const routes = [
       {
         path: 'alerts/resolved',
         name: 'alerts-resolved',
-        component: () => import('../views/alerts/ResolvedAlertsView.vue'),
+        component: () => import('../views/alerts/AlertListView.vue'),
         meta: { title: '已恢复告警', group: '告警中心', icon: 'CircleCheck' },
       },
       {

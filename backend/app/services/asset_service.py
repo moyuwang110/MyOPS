@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.exceptions import BizError
+from app.core.network import parse_ipv4_network
 from app.core.timeutil import to_iso, utcnow
 from app.models.asset import (
     CIAttribute,
@@ -694,7 +695,7 @@ async def list_instances(
     if tag:
         conds.append(func.cast(CIInstance.tags, String).like(f"%{tag}%"))
     if cidr:
-        net = _parse_cidr(cidr)
+        net = parse_ipv4_network(cidr)
         matched = await _ids_in_net(db, net)
         if not matched:
             return {"total": 0, "page": page, "page_size": page_size, "items": []}
@@ -797,16 +798,6 @@ async def _ids_in_net(db: AsyncSession, net: ipaddress.IPv4Network) -> list[int]
                 out.append(ci_id)
                 break
     return out
-
-
-def _parse_cidr(cidr: str) -> ipaddress.IPv4Network:
-    try:
-        net = ipaddress.ip_network((cidr or "").strip(), strict=False)
-    except ValueError as exc:
-        raise BizError(f"无效的 CIDR：{cidr}", code="bad_request") from exc
-    if net.version != 4:
-        raise BizError("仅支持 IPv4 网段", code="bad_request")
-    return net
 
 
 async def get_instance(db: AsyncSession, ci_id: int) -> CIInstance:

@@ -109,9 +109,8 @@
 
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { useAlertActions } from '../composables/useAlertActions'
 import { Check, Refresh, RefreshRight, Search } from '@element-plus/icons-vue'
-import { useRouter } from 'vue-router'
 import api from '../utils/api'
 import { fmtTime, severityTag, SEVERITY_OPTIONS } from '../utils/format'
 
@@ -142,7 +141,6 @@ const props = defineProps({
   extraHint: { type: String, default: '' },
 })
 
-const router = useRouter()
 const rows = ref([])
 const total = ref(0)
 const loading = ref(false)
@@ -178,56 +176,9 @@ function reset() {
   reload()
 }
 
-async function analyze(row) {
-  row._analyzing = true
-  try {
-    // 提交后跳转到工作台，由工作台轮询查看进度
-    await api.post(`/alerts/${row.event_id}/analyze`)
-    ElMessage.success('分析任务已提交，正在后台执行…')
-    router.push(`/alerts/${row.event_id}`)
-  } catch (e) {
-    if (e.response?.data?.code === 'analysis_busy') {
-      ElMessage.warning('该告警正在分析中，进入工作台查看')
-      router.push(`/alerts/${row.event_id}`)
-    } else if (e.response?.data?.message) {
-      ElMessage.error(e.response.data.message)
-    }
-  } finally {
-    row._analyzing = false
-  }
-}
-
-async function acknowledge(row) {
-  row._acknowledging = true
-  try {
-    await api.post(`/alerts/${row.event_id}/acknowledge`)
-    ElMessage.success('已确认忽略该告警')
-    rows.value = rows.value.filter((r) => r.event_id !== row.event_id)
-    total.value = rows.value.length
-  } catch (e) {
-    ElMessage.error(e.response?.data?.message || '确认失败，请重试')
-  } finally {
-    row._acknowledging = false
-  }
-}
-
-async function acknowledgeBatch() {
-  if (!selectedIds.value.length) return
-  batchLoading.value = true
-  try {
-    const { data } = await api.post('/alerts/acknowledge-batch', { event_ids: selectedIds.value })
-    ElMessage.success(`已批量确认 ${data.acknowledged} 条告警`)
-    const removed = new Set(selectedIds.value)
-    rows.value = rows.value.filter((r) => !removed.has(r.event_id))
-    total.value = rows.value.length
-    selectedIds.value = []
-    tableRef.value?.clearSelection()
-  } catch (e) {
-    ElMessage.error(e.response?.data?.message || '批量确认失败，请重试')
-  } finally {
-    batchLoading.value = false
-  }
-}
+const { analyze, acknowledge, acknowledgeBatch } = useAlertActions(
+  reload, selectedIds, batchLoading,
+)
 
 onMounted(reload)
 </script>

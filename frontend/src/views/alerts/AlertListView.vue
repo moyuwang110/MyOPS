@@ -1,12 +1,21 @@
 <template>
   <div class="page-container">
-    <h2 class="page-title">告警列表</h2>
-
-    <AlertTable status="problem" show-noise show-acknowledge
-               empty-text="暂无未恢复问题（Zabbix 当前无 active problem）" />
+    <h2 class="page-title">告警管理</h2>
+    <el-tabs :model-value="route.name" @tab-change="name => router.push({ name })">
+      <el-tab-pane label="未恢复" name="alerts" />
+      <el-tab-pane label="已恢复" name="alerts-resolved" />
+    </el-tabs>
+    <AlertTable v-if="route.name === 'alerts-resolved'" key="resolved"
+                status="resolved" show-recovered-at empty-text="暂无已恢复告警" />
+    <AlertTable v-else key="problem" status="problem" show-noise show-acknowledge
+                empty-text="暂无未恢复告警" />
   </div>
 </template>
 
 <script setup>
+import { useRoute, useRouter } from 'vue-router'
 import AlertTable from '../../components/AlertTable.vue'
+
+const route = useRoute()
+const router = useRouter()
 </script>
