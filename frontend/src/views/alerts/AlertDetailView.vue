@@ -272,6 +272,8 @@
           </el-table>
         </el-card>
 
+        <ProcessHistory v-if="alert.event_id && auth.has('log.view')" :event-id="alert.event_id" />
+
         <el-card ref="metricCard" shadow="never" class="panel">
           <div class="panel-title">
             <el-icon><TrendCharts /></el-icon> 指标趋势（{{ isPreview ? '告警前 5 分钟' : '告警时刻前后窗口' }}）
@@ -505,6 +507,7 @@
 </template>
 
 <script setup>
+import ProcessHistory from '../../components/ProcessHistory.vue'
 import ImpactMap from '../../components/ImpactMap.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'

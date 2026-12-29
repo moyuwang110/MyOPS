@@ -145,7 +145,10 @@ async def _run_with_session(db: AsyncSession, alert_id: int,
             "detail_text": alert.detail_text,
         }
         system_prompt = agent_obj.system_prompt if agent_obj else None
-        messages = build_analysis_messages(alert_view, metric_ctx, log_ctx,
+        from app.services import process_evidence
+        process_data = await process_evidence.collect(db, alert)
+        prompt_metrics = {**metric_ctx, "process_evidence": process_evidence.evidence(process_data)}
+        messages = build_analysis_messages(alert_view, prompt_metrics, log_ctx,
                                            kb_matches=kb_matches,
                                            system_prompt=system_prompt)
 

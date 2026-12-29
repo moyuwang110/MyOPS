@@ -431,3 +431,12 @@ async def alert_vmware(event_id: str, db: AsyncSession = Depends(get_db)) -> dic
         "search_keys": {"host": host, "host_ip": host_ip},
         "vm": matched,
     }
+
+@router.get("/{event_id}/processes", summary="按告警主机查询历史进程快照")
+async def process_history(event_id: str, recent: bool = False, db: AsyncSession = Depends(get_db),
+                          _perm=Depends(require_permission("log.view"))) -> dict:
+    from app.services import process_evidence
+    alert = await alert_service.find_alert(db, event_id)
+    if alert is None:
+        return {"reason": "未找到本地告警记录"}
+    return await process_evidence.collect(db, alert, recent)
