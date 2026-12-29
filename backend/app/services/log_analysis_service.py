@@ -18,6 +18,7 @@ from app.integrations.logs.base import LogQuery
 from app.models.constants import CFG_LOG_PLATFORM
 from app.services import log_analyzers
 from app.services.config_service import decrypt_settings, get_config_by_provider
+from app.services.log_service import resolve_host_tokens
 from app.services.log_analyzers.common import build_axis
 
 MAX_ROWS = 5000
@@ -33,18 +34,15 @@ async def _fetch(db: AsyncSession, platform: str, stream: str, hosts: list[str],
     if stream:
         conf["stream"] = stream
     client = build_platform_client(key, conf)
+    hosts = await resolve_host_tokens(db, hosts)
     query = LogQuery(start_ts=start_ts, end_ts=end_ts, keyword=keyword or "",
                      hosts=hosts, limit=MAX_ROWS)
     return await client.query(query)
 
 
-async def analyze(db: AsyncSession, platform: str, stream: str, hosts: list[str],
-                  start_ts: int, end_ts: int, keyword: str = "") -> dict[str, Any]:
-    """拉取日志后交给对应类型的分析模板，返回 cards + sections 结构。"""
-    rows = await _fetch(db, platform, stream, hosts, start_ts, end_ts, keyword)
-    truncated = len(rows) >= MAX_ROWS
-    rows = rows[:MAX_ROWS]
-
+def build_result(rows: list[dict], stream: str, start_ts: int, end_ts: int,
+                 truncated: bool = False) -> dict[str, Any]:
+    """把已拉取的日志行交给对应分析模板，返回 cards + sections 结构。"""
     ctx = {"stream": stream, "start_ts": start_ts, "end_ts": end_ts,
            "axis": build_axis(start_ts, end_ts)}
 
@@ -61,6 +59,15 @@ async def analyze(db: AsyncSession, platform: str, stream: str, hosts: list[str]
         "template": result.get("template") or stream,
     })
     return result
+
+
+async def analyze(db: AsyncSession, platform: str, stream: str, hosts: list[str],
+                  start_ts: int, end_ts: int, keyword: str = "") -> dict[str, Any]:
+    """拉取日志后交给对应类型的分析模板，返回 cards + sections 结构。"""
+    rows = await _fetch(db, platform, stream, hosts, start_ts, end_ts, keyword)
+    truncated = len(rows) >= MAX_ROWS
+    rows = rows[:MAX_ROWS]
+    return build_result(rows, stream, start_ts, end_ts, truncated)
 
 
 def to_csv(result: dict[str, Any]) -> str:

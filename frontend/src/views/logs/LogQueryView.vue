@@ -15,10 +15,10 @@
         </el-select>
         <el-input v-model="keyword" placeholder="关键词（多词以空格分隔，OR 语义）" clearable
                   style="width:240px" @keyup.enter="query" />
-        <el-select v-model="hosts" placeholder="主机名（可多选）" clearable filterable allow-create
+        <el-select v-model="hosts" placeholder="主机名 / IP（可多选）" clearable filterable allow-create
                    multiple collapse-tags collapse-tags-tooltip default-first-option
                    style="width:210px" @change="query" v-loading="filtersLoading">
-          <el-option v-for="h in hostOptions" :key="h" :label="h" :value="h" />
+          <el-option v-for="h in hostOptions" :key="h" :label="hostLabel(h)" :value="h" />
         </el-select>
         <el-select v-model="levels" placeholder="级别（可多选）" clearable multiple
                    collapse-tags collapse-tags-tooltip style="width:200px" @change="query">
@@ -81,8 +81,14 @@ const range = ref(defaultRange())
 const logs = ref([])
 const loading = ref(false)
 const hostOptions = ref([])
+const hostIps = ref({})
 const sourceOptions = ref([])
 const filtersLoading = ref(false)
+
+function hostLabel(h) {
+  const ip = hostIps.value[h]
+  return ip ? `${h}（${ip}）` : h
+}
 
 const LEVELS = ['严重', '错误', '警告', '信息', '调试', '追踪']
 
@@ -137,6 +143,7 @@ async function loadFilters() {
       params: { platform: platform.value, hours: 24, stream: stream.value || '' },
     })
     hostOptions.value = data.hosts || []
+    hostIps.value = data.host_ips || {}
     sourceOptions.value = data.sources || []
   } finally {
     filtersLoading.value = false

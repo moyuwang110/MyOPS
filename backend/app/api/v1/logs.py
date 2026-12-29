@@ -5,17 +5,27 @@ import time
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, require_permission
 from app.core.database import get_db
 from app.core.exceptions import BizError
 from app.integrations.logs.log_helpers import split_keywords
-from app.services import log_analysis_service, log_service, zabbix_service
+from app.services import log_ai_service, log_analysis_service, log_service, zabbix_service
 
 router = APIRouter(prefix="/logs", tags=["logs"],
                    dependencies=[Depends(get_current_user),
                                  Depends(require_permission("log.view"))])
+
+
+class LogAIRequest(BaseModel):
+    platform: str = "openobserve"
+    stream: str = "linux"
+    hosts: str = ""
+    start: str | None = None
+    end: str | None = None
+    keyword: str = ""
 
 
 @router.get("/platforms", summary="已启用日志平台列表")
@@ -118,4 +128,28 @@ async def analysis_export(
         content=log_analysis_service.to_csv(result),
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.post("/analysis/ai", summary="日志 AI 分析报告")
+async def analysis_ai(
+    payload: LogAIRequest,
+    db: AsyncSession = Depends(get_db),
+    _perm=Depends(require_permission("analysis.run")),
+) -> dict:
+    now = int(time.time())
+    try:
+        start_ts = zabbix_service.parse_time(payload.start) or now - 3600
+        end_ts = zabbix_service.parse_time(payload.end) or now
+    except ValueError as exc:
+        raise BizError(str(exc), code="bad_time")
+    host_list = split_keywords(payload.hosts) if payload.hosts else []
+    return await log_ai_service.analyze_logs(
+        db,
+        platform=payload.platform or "openobserve",
+        stream=payload.stream or "linux",
+        hosts=host_list,
+        start_ts=start_ts,
+        end_ts=end_ts,
+        keyword=payload.keyword or "",
     )
