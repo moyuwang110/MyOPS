@@ -18,12 +18,12 @@
             <div class="card-header-flex">
               <span>当前未恢复告警</span>
               <div>
-                <el-popconfirm v-if="wbSelectedIds.length"
+                <el-popconfirm v-if="auth.has('alert.acknowledge') && wbSelectedIds.length"
                                :title="`确认忽略选中的 ${wbSelectedIds.length} 条？`"
                                @confirm="wbAcknowledgeBatch">
                   <template #reference>
                     <el-button link type="success" size="small" :loading="wbBatchLoading">
-                      批量确认 ({{ wbSelectedIds.length }})
+                      批量忽略 ({{ wbSelectedIds.length }})
                     </el-button>
                   </template>
                 </el-popconfirm>
@@ -33,7 +33,7 @@
           </template>
           <el-table :data="alerts" v-loading="loadingAlerts" size="small" stripe style="width: 100%"
                     @selection-change="onWbSelectionChange" ref="wbTableRef">
-            <el-table-column type="selection" width="42" align="center" />
+            <el-table-column v-if="auth.has('alert.acknowledge')" type="selection" width="42" align="center" />
             <el-table-column label="主机" min-width="110" show-overflow-tooltip>
               <template #default="{ row }">
                 <el-link type="primary" @click="$router.push(`/alerts/${row.event_id}`)">{{ row.host || '-' }}</el-link>
@@ -47,12 +47,7 @@
             </el-table-column>
             <el-table-column label="操作" width="170" align="center">
               <template #default="{ row }">
-                <el-popconfirm title="确认忽略此告警？" @confirm="acknowledge(row)">
-                  <template #reference>
-                    <el-button link type="success" size="small" :loading="row._acknowledging">确认</el-button>
-                  </template>
-                </el-popconfirm>
-                <el-button link type="primary" size="small" v-if="auth.has('analysis.run')" :loading="row._analyzing" @click="analyze(row)">分析</el-button>
+                <AlertRowActions :row="row" active @ignore="acknowledge" @analyze="analyze" />
               </template>
             </el-table-column>
             <template #empty><el-empty description="暂无未恢复告警" :image-size="70" /></template>
@@ -140,6 +135,7 @@
 </template>
 
 <script setup>
+import AlertRowActions from '../components/AlertRowActions.vue'
 import ServicePulse from '../components/ServicePulse.vue'
 const pulse = ref(null)
 import StatStrip from '../components/StatStrip.vue'
@@ -194,7 +190,7 @@ const statCards = computed(() => [
 async function loadAlerts() {
   loadingAlerts.value = true
   try {
-    const { data } = await api.get('/alerts', { params: { page_size: 10, sort: 'severity' } })
+    const { data } = await api.get('/alerts', { params: { status: 'problem', page_size: 10, sort: 'severity' } })
     alerts.value = (data.items || []).map((r) => ({ ...r, _analyzing: false, _acknowledging: false }))
     alertTotal.value = data.total || 0
     wbSelectedIds.value = []

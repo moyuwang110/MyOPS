@@ -135,6 +135,12 @@ async def test_report_list_export_and_dashboard(client, auth_headers, monkeypatc
     assert len(hours) == 24
     assert sum(h["total"] for h in hours) == 1
     assert len(body["latest_alerts"]) == 1
+    assert "pending_total" not in body
+    queue = await client.get("/api/v1/dashboard/summary?pending_only=true", headers=auth_headers)
+    active = await client.get("/api/v1/alerts?status=problem&sort=severity&page_size=5", headers=auth_headers)
+    assert queue.status_code == active.status_code == 200
+    assert queue.json()["pending_total"] == active.json()["total"]
+    assert queue.json()["latest_alerts"] == active.json()["items"]
 
 
 async def test_report_list_time_filter(client, auth_headers, monkeypatch):

@@ -1,7 +1,9 @@
 <template>
   <div class="page-container">
-    <h2 class="page-title">IPAM 管理</h2>
+    <h2 class="page-title">IP 地址管理</h2>
 
+    <el-alert v-if="missingSubnet" type="warning" :title="missingSubnet + ' 不在已登记的网段内，请核对 IP 或选择其他网段。'"
+              @close="missingSubnet = ''" />
     <!-- 冲突告警栏 -->
     <el-alert v-if="conflicts.length" type="error" :closable="false" show-icon class="conflict-banner">
       <template #title>
@@ -89,16 +91,20 @@
 
                 <div class="toolbar" style="margin-top: 12px">
                   <el-input v-model="addrKeyword" placeholder="IP / MAC / 主机名 / 责任人" clearable
-                            style="width: 220px" :prefix-icon="Search" @keyup.enter="loadAddresses" />
-                  <el-select v-model="addrStatus" placeholder="状态" clearable style="width: 120px" @change="loadAddresses">
+                            style="width: 220px" :prefix-icon="Search" @keyup.enter="searchAddresses" @clear="searchAddresses" />
+                  <el-select v-model="addrStatus" placeholder="状态" clearable style="width: 120px" @change="searchAddresses">
                     <el-option v-for="(label, key) in statusLabels" :key="key" :label="label" :value="key" />
                   </el-select>
-                  <el-checkbox v-model="onlyConflict" @change="loadAddresses">仅看冲突</el-checkbox>
-                  <el-button :icon="Search" @click="loadAddresses">查询</el-button>
+                  <el-checkbox v-model="onlyConflict" @change="searchAddresses">仅看冲突</el-checkbox>
+                  <el-button :icon="Search" @click="searchAddresses">查询</el-button>
                   <span class="flex-grow" />
                   <span class="text-muted">最近扫描：{{ currentSubnet.last_scan_at ? fmtTime(currentSubnet.last_scan_at) : '从未扫描' }}</span>
                 </div>
 
+                <div v-if="addrKeyword.trim()" class="lookup-hint">
+                  按关键词匹配 · {{ addrKeyword.trim() }}
+                  <AssetLookup v-if="addresses.some(a => a.ip === addrKeyword.trim())" :row="{ ip: addrKeyword.trim() }" />
+                </div>
                 <div class="ip-legend">
                   <span v-for="(label, key) in statusLabels" :key="key" class="legend-item">
                     <i :class="['legend-dot', `legend-${key}`]" />{{ label }}
@@ -286,6 +292,9 @@
     <!-- 手工登记弹窗 -->
     <el-dialog v-model="assignDialog" title="手工登记 / 分配 IP" width="480px">
       <el-form :model="assignForm" label-width="86px">
+        <el-form-item v-if="assignTarget" label="关联">
+          <AssetLookup :row="assignTarget" />
+        </el-form-item>
         <el-form-item label="IP 地址" required>
           <el-input v-model="assignForm.ip" placeholder="如：192.168.10.20" />
         </el-form-item>
@@ -317,8 +326,10 @@
 </template>
 
 <script setup>
+import AssetLookup from '../../components/AssetLookup.vue'
 import { computed, onMounted, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { findSubnet } from '../../utils/assetLookup'
+import { useRoute, useRouter } from 'vue-router'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '../../utils/api'
@@ -338,6 +349,8 @@ const scanningId = ref(null)
 const addresses = ref([])
 const addrLoading = ref(false)
 const addrStatus = ref('')
+const lookupIp = ref(String(useRoute().query.ip || '').trim())
+const missingSubnet = ref('')
 const addrKeyword = ref('')
 const onlyConflict = ref(false)
 const addrPage = ref(1)
@@ -405,6 +418,18 @@ async function loadSubnets(keepSelection = true) {
   try {
     const { data } = await api.get('/ipam/subnets')
     subnets.value = data || []
+    if (lookupIp.value) {
+      const ip = lookupIp.value
+      lookupIp.value = ''
+      const match = findSubnet(subnets.value, ip)
+      if (match) {
+        selectSubnet(match, ip)
+      } else {
+        missingSubnet.value = ip
+        selectedSubnetId.value = null
+      }
+      return
+    }
     if (!keepSelection || !subnets.value.find((s) => s.id === selectedSubnetId.value)) {
       if (subnets.value.length) selectSubnet(subnets.value[0])
       else selectedSubnetId.value = null
@@ -453,15 +478,31 @@ async function loadConflicts() {
   } catch { conflicts.value = [] }
 }
 
-function selectSubnet(s) {
+function selectSubnet(s, keyword = '') {
+  missingSubnet.value = ''
+  addrKeyword.value = typeof keyword === 'string' ? keyword : ''
+  onlyConflict.value = false
+  addrStatus.value = ''
+  addresses.value = []
+  addrTotal.value = 0
   selectedSubnetId.value = s.id
   addrPage.value = 1
   loadAddresses()
   loadConflicts()
 }
 
+function searchAddresses() {
+  addrPage.value = 1
+  loadAddresses()
+}
+
+let addrRequest = 0
 async function loadAddresses() {
-  if (!currentSubnet.value) return
+  const request = ++addrRequest
+  if (!currentSubnet.value) {
+    addrLoading.value = false
+    return
+  }
   addrLoading.value = true
   try {
     const { data } = await api.get('/ipam/addresses', {
@@ -474,12 +515,16 @@ async function loadAddresses() {
         page_size: addrPageSize.value,
       },
     })
+    if (request !== addrRequest) return
     addresses.value = data.items || []
     addrTotal.value = data.total || 0
   } catch (e) {
+    if (request !== addrRequest) return
+    addresses.value = []
+    addrTotal.value = 0
     ElMessage.error(e.response?.data?.message || '获取地址列表失败')
   } finally {
-    addrLoading.value = false
+    if (request === addrRequest) addrLoading.value = false
   }
 }
 
@@ -671,6 +716,7 @@ async function releaseCurrent() {
 // ---------- 冲突 ----------
 
 function jumpToConflict(c) {
+  addrKeyword.value = ''
   selectedSubnetId.value = c.subnet_id
   addrStatus.value = ''
   onlyConflict.value = true
@@ -681,6 +727,7 @@ function jumpToConflict(c) {
 
 function focusConflict() {
   activeTab.value = 'subnets'
+  addrKeyword.value = ''
   onlyConflict.value = true
   addrPage.value = 1
   loadAddresses()

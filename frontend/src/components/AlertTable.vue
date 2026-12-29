@@ -1,7 +1,7 @@
 <template>
   <el-card shadow="never">
     <div class="toolbar">
-      <el-input v-model="filters.host" placeholder="主机名 / IP 关键字" clearable
+      <el-input v-model="filters.host" placeholder="主机 / IP / 描述 / 事件 ID" clearable
                 style="width: 220px" @keyup.enter="reload()" :prefix-icon="Search" />
       <el-select v-model="filters.severities" placeholder="级别（可多选）" multiple collapse-tags
                  collapse-tags-tooltip clearable style="width: 200px" @change="reload()">
@@ -10,16 +10,16 @@
       <el-button type="primary" :icon="Search" @click="reload()">查询</el-button>
       <el-button :icon="Refresh" @click="reset">重置</el-button>
       <span class="flex-grow" />
-      <el-button :icon="RefreshRight" :loading="loading" @click="reload()">刷新</el-button>
+      <el-button :icon="RefreshRight" :loading="loading" @click="reload(page)">刷新</el-button>
       <span class="text-muted" style="margin-left:8px;font-size:12px">
         共 {{ total }} 条
       </span>
-      <el-popconfirm v-if="showAcknowledge && selectedIds.length"
+      <el-popconfirm v-if="canIgnore && selectedIds.length"
                      :title="`确认忽略选中的 ${selectedIds.length} 条告警？`"
                      @confirm="acknowledgeBatch">
         <template #reference>
           <el-button type="success" :icon="Check" :loading="batchLoading">
-            批量确认 ({{ selectedIds.length }})
+            批量忽略 ({{ selectedIds.length }})
           </el-button>
         </template>
       </el-popconfirm>
@@ -27,7 +27,7 @@
 
     <el-table :data="rows" v-loading="loading" stripe style="width: 100%"
               @selection-change="onSelectionChange" ref="tableRef">
-      <el-table-column v-if="showAcknowledge" type="selection" width="48" align="center" />
+      <el-table-column v-if="canIgnore" type="selection" width="48" align="center" />
       <el-table-column label="主机" min-width="120" show-overflow-tooltip>
         <template #default="{ row }">
           <el-link type="primary" @click="$router.push(`/alerts/${row.event_id}`)">
@@ -40,7 +40,12 @@
           <span class="mono">{{ row.host_ip || '-' }}</span>
         </template>
       </el-table-column>
-      <el-table-column prop="title" label="问题描述" min-width="260" show-overflow-tooltip />
+      <el-table-column label="问题描述" min-width="230">
+        <template #default="{ row }">
+          <div>{{ row.title }}</div>
+          <span class="text-muted">事件 {{ row.event_id }}</span>
+        </template>
+      </el-table-column>
       <el-table-column label="处理状态" width="100" align="center">
         <template #default="{ row }">
           <el-tooltip v-if="row.claimed_by" :content="`处理人：${row.claimed_by}`"
@@ -69,46 +74,32 @@
           <span v-else class="text-muted" style="font-size:12px">-</span>
         </template>
       </el-table-column>
-      <el-table-column label="事件 ID" width="140" show-overflow-tooltip>
-        <template #default="{ row }">
-          <span class="mono">{{ row.event_id }}</span>
-        </template>
-      </el-table-column>
       <el-table-column label="发生时间" width="170">
         <template #default="{ row }">{{ fmtTime(row.occurred_at) }}</template>
       </el-table-column>
       <el-table-column v-if="showRecoveredAt" label="恢复时间" width="170">
         <template #default="{ row }">{{ fmtTime(row.recovered_at) }}</template>
       </el-table-column>
-      <el-table-column label="操作" :width="showAcknowledge ? 240 : 100" fixed="right">
+      <el-table-column label="操作" :width="showAcknowledge ? 188 : 76" fixed="right">
         <template #default="{ row }">
-          <el-popconfirm v-if="showAcknowledge" title="确认忽略此告警？确认后将从告警列表隐藏。"
-                         @confirm="acknowledge(row)">
-            <template #reference>
-              <el-button link type="success" size="small" :loading="row._acknowledging">
-                确认
-              </el-button>
-            </template>
-          </el-popconfirm>
-          <el-button v-if="showAcknowledge" link type="primary" size="small"
-                     :loading="row._analyzing"
-                     @click="analyze(row)">
-            分析
-          </el-button>
-          <el-button link type="primary" size="small" @click="$router.push(`/alerts/${row.event_id}`)">
-            工作台
-          </el-button>
+          <AlertRowActions :row="row" :active="showAcknowledge" @ignore="acknowledge" @analyze="analyze" />
         </template>
       </el-table-column>
       <template #empty>
         <el-empty :description="emptyText" />
       </template>
     </el-table>
+    <div class="pager" v-if="total > pageSize">
+      <el-pagination :current-page="page" :page-size="pageSize" :total="total" :pager-count="5"
+                     layout="prev, pager, next" @current-change="reload" />
+    </div>
   </el-card>
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import AlertRowActions from './AlertRowActions.vue'
+import { useAuthStore } from '../stores/auth'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useAlertActions } from '../composables/useAlertActions'
 import { Check, Refresh, RefreshRight, Search } from '@element-plus/icons-vue'
 import api from '../utils/api'
@@ -141,6 +132,11 @@ const props = defineProps({
   extraHint: { type: String, default: '' },
 })
 
+const auth = useAuthStore()
+const canIgnore = computed(() => props.showAcknowledge && auth.has('alert.acknowledge'))
+const page = ref(1)
+const pageSize = 50
+let requestId = 0
 const rows = ref([])
 const total = ref(0)
 const loading = ref(false)
@@ -153,21 +149,27 @@ function onSelectionChange(selection) {
   selectedIds.value = selection.map((r) => r.event_id)
 }
 
-async function reload() {
+async function reload(target = 1) {
+  const id = ++requestId
   loading.value = true
   try {
-    const params = { status: props.status, page_size: 200 }
+    const params = { status: props.status, page: target, page_size: pageSize,
+      sort: props.status === 'problem' ? 'severity' : undefined }
     if (filters.host.trim()) params.host = filters.host.trim()
     if (filters.severities && filters.severities.length) {
       params.severities = filters.severities
     }
     const { data } = await api.get('/alerts', { params })
+    if (id !== requestId) return
+    const last = Math.max(1, Math.ceil(data.total / pageSize))
+    if (target > last) return reload(last)
+    page.value = target
     rows.value = data.items.map((r) => ({ ...r, _analyzing: false, _acknowledging: false }))
     total.value = data.total
     selectedIds.value = []
     tableRef.value?.clearSelection()
   } finally {
-    loading.value = false
+    if (id === requestId) loading.value = false
   }
 }
 
@@ -177,7 +179,7 @@ function reset() {
 }
 
 const { analyze, acknowledge, acknowledgeBatch } = useAlertActions(
-  reload, selectedIds, batchLoading,
+  () => reload(page.value), selectedIds, batchLoading,
 )
 
 onMounted(reload)

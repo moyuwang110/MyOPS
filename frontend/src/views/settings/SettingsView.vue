@@ -3,11 +3,24 @@
     <h2 class="page-title">系统配置</h2>
     <el-alert v-if="!canEditConfig" type="warning" :closable="false" style="margin-bottom:12px"
               title="当前角色仅可查看配置，无修改权限。" />
-    <el-card shadow="never">
-      <el-tabs v-model="activeTab" @tab-change="onTabChange">
+    <div class="config-layout">
+      <nav class="config-nav" aria-label="配置分类">
+        <section v-for="group in configGroups" :key="group.label">
+          <h3>{{ group.label }}</h3>
+          <router-link v-for="item in group.items" :key="item.key" :to="'/settings/' + item.key"
+                       :class="{ selected: activeTab === item.key }">{{ item.label }}</router-link>
+        </section>
+      </nav>
+      <el-card shadow="never" class="config-panel">
+        <template #header>
+          <div class="card-header-flex">
+            <span>{{ currentConfig.label }}</span>
+            <span class="text-muted">{{ currentConfig.hint }}</span>
+          </div>
+        </template>
         <!-- Zabbix -->
-        <el-tab-pane label="Zabbix" name="zabbix">
-          <el-form :model="forms.zabbix" label-width="120px" class="cfg-form" v-loading="loading">
+        <section v-show="activeTab === 'zabbix'">
+          <el-form :disabled="!canEditConfig" :model="forms.zabbix" label-width="120px" class="cfg-form" v-loading="loading">
             <el-form-item label="服务地址">
               <el-input v-model="forms.zabbix.url" placeholder="http://zabbix.example.com/api_jsonrpc.php" />
             </el-form-item>
@@ -28,7 +41,7 @@
             <el-form-item label="启用">
               <el-switch v-model="forms.zabbix.enabled" />
             </el-form-item>
-            <el-form-item>
+            <el-form-item v-if="canEditConfig" class="config-actions">
               <el-button type="primary" :loading="saving" @click="save('zabbix', 'zabbix')">保存</el-button>
               <el-button :loading="testing" :disabled="!ids.zabbix" @click="test('zabbix')">连通性测试</el-button>
               <el-tag v-if="resultOf('zabbix')" :type="resultOf('zabbix').ok ? 'success' : 'danger'" style="margin-left:10px">
@@ -38,14 +51,14 @@
           </el-form>
           <el-alert type="info" :closable="false"
                     title="告警 Webhook 接收地址：/api/v1/webhooks/zabbix，请求头 X-Webhook-Token 或查询参数 ?token=，在 Zabbix 动作/媒介中配置。" />
-        </el-tab-pane>
+        </section>
 
         <!-- 大模型 -->
-        <el-tab-pane label="大模型" name="llm">
+        <section v-show="activeTab === 'llm'">
           <el-alert type="info" :closable="false" style="margin-bottom:12px"
                     title="只需填入「订阅 Key」即可使用（支持普通 API Key 与 Token Plan 套餐订阅 Key）；Base URL 与模型已按供应商预填，通常无需修改。可启用多家构成降级链：默认供应商优先，其余按优先级数字升序兜底。" />
           <el-row :gutter="14">
-            <el-col v-for="p in llmProviders" :key="p.key" :xs="24" :md="12">
+            <el-col v-for="p in llmProviders" :key="p.key" :xs="24" :xl="12">
               <el-card class="provider-card" shadow="hover">
                 <template #header>
                   <div class="provider-head">
@@ -53,7 +66,7 @@
                     <span class="mono text-muted">{{ p.key }}</span>
                   </div>
                 </template>
-                <el-form :model="forms.llm[p.key]" label-width="86px" size="small">
+                <el-form :disabled="!canEditConfig" :model="forms.llm[p.key]" label-width="86px" size="small">
                   <el-form-item label="名称"><el-input v-model="forms.llm[p.key].name" /></el-form-item>
                   <el-form-item label="订阅 Key">
                     <el-input v-model="forms.llm[p.key].api_key" type="password" show-password
@@ -80,10 +93,10 @@
                   <el-form-item label="启用">
                     <el-switch v-model="forms.llm[p.key].enabled" />
                   </el-form-item>
-                  <el-form-item>
-                    <el-button type="primary" size="small" @click="save('llm', p.key)">保存</el-button>
-                    <el-button size="small" :disabled="!ids.llm[p.key]" @click="test('llm', p.key)">连通测试</el-button>
-                    <el-button size="small" type="danger" plain :disabled="!ids.llm[p.key]" @click="remove('llm', p.key)">删除</el-button>
+                  <el-form-item v-if="canEditConfig" class="config-actions">
+                    <el-button type="primary" :loading="saving" @click="save('llm', p.key)">保存</el-button>
+                    <el-button :loading="testing" :disabled="!ids.llm[p.key]" @click="test('llm', p.key)">连通测试</el-button>
+                    <el-button type="danger" plain :disabled="!ids.llm[p.key]" @click="remove('llm', p.key)">删除</el-button>
                   </el-form-item>
                   <el-tag v-if="resultOf('llm', p.key)" size="small"
                           :type="resultOf('llm', p.key).ok ? 'success' : 'danger'">
@@ -93,15 +106,15 @@
               </el-card>
             </el-col>
           </el-row>
-        </el-tab-pane>
+        </section>
 
         <!-- 日志平台 -->
-        <el-tab-pane label="日志平台" name="logs">
+        <section v-show="activeTab === 'logs'">
           <el-row :gutter="14">
-            <el-col v-for="p in logProviders" :key="p.key" :xs="24" :md="12" :lg="8">
+            <el-col v-for="p in logProviders" :key="p.key" :xs="24" :xl="12">
               <el-card class="provider-card" shadow="hover">
                 <template #header><b>{{ p.label }} <span class="mono text-muted" style="font-weight:400">{{ p.key }}</span></b></template>
-                <el-form :model="forms.logs[p.key]" label-width="92px" size="small">
+                <el-form :disabled="!canEditConfig" :model="forms.logs[p.key]" label-width="92px" size="small">
                   <el-form-item label="地址"><el-input v-model="forms.logs[p.key].url" :placeholder="p.urlPlaceholder" /></el-form-item>
                   <el-form-item label="组织"><el-input v-model="forms.logs[p.key].org" placeholder="default" /></el-form-item>
                   <el-form-item label="日志流">
@@ -110,7 +123,7 @@
                                  default-first-option clearable placeholder="选择或输入日志流" style="flex:1">
                         <el-option v-for="s in o2Streams" :key="s" :label="s" :value="s" />
                       </el-select>
-                      <el-button size="small" :disabled="!ids.logs[p.key]"
+                      <el-button :disabled="!ids.logs[p.key]"
                                  :loading="loadingStreams" @click="loadStreams(p.key)">加载</el-button>
                     </div>
                     <div class="form-tip">「加载」会先保存当前配置，再读取该组织下的日志流</div>
@@ -126,10 +139,10 @@
                   </div>
                   <el-form-item label="校验证书"><el-switch v-model="forms.logs[p.key].verify_ssl" /></el-form-item>
                   <el-form-item label="启用"><el-switch v-model="forms.logs[p.key].enabled" /></el-form-item>
-                  <el-form-item>
-                    <el-button type="primary" size="small" @click="save('logs', p.key)">保存</el-button>
-                    <el-button size="small" :disabled="!ids.logs[p.key]" @click="test('logs', p.key)">连通性测试</el-button>
-                    <el-button size="small" type="danger" plain :disabled="!ids.logs[p.key]" @click="remove('logs', p.key)">删除</el-button>
+                  <el-form-item v-if="canEditConfig" class="config-actions">
+                    <el-button type="primary" :loading="saving" @click="save('logs', p.key)">保存</el-button>
+                    <el-button :loading="testing" :disabled="!ids.logs[p.key]" @click="test('logs', p.key)">连通性测试</el-button>
+                    <el-button type="danger" plain :disabled="!ids.logs[p.key]" @click="remove('logs', p.key)">删除</el-button>
                   </el-form-item>
                   <el-tag v-if="resultOf('logs', p.key)" size="small"
                           :type="resultOf('logs', p.key).ok ? 'success' : 'danger'">
@@ -139,15 +152,15 @@
               </el-card>
             </el-col>
           </el-row>
-        </el-tab-pane>
+        </section>
 
         <!-- VMware vCenter -->
-        <el-tab-pane label="VMware vCenter" name="vmware">
+        <section v-show="activeTab === 'vmware'">
           <el-row :gutter="14">
-            <el-col :xs="24" :md="12">
+            <el-col :xs="24" :xl="12">
               <el-card class="provider-card" shadow="hover">
                 <template #header><b>vCenter Server <span class="mono text-muted" style="font-weight:400">vcenter</span></b></template>
-                <el-form :model="forms.vmware.vcenter" label-width="100px" size="small">
+                <el-form :disabled="!canEditConfig" :model="forms.vmware.vcenter" label-width="100px" size="small">
                   <el-form-item label="服务地址">
                     <el-input v-model="forms.vmware.vcenter.host" placeholder="vcenter.example.com 或 IP" />
                   </el-form-item>
@@ -167,10 +180,10 @@
                   <el-form-item label="启用">
                     <el-switch v-model="forms.vmware.vcenter.enabled" />
                   </el-form-item>
-                  <el-form-item>
-                    <el-button type="primary" size="small" @click="save('vmware', 'vcenter')">保存</el-button>
-                    <el-button size="small" :disabled="!ids.vmware.vcenter" @click="test('vmware', 'vcenter')">连通性测试</el-button>
-                    <el-button size="small" type="danger" plain :disabled="!ids.vmware.vcenter" @click="remove('vmware', 'vcenter')">删除</el-button>
+                  <el-form-item v-if="canEditConfig" class="config-actions">
+                    <el-button type="primary" :loading="saving" @click="save('vmware', 'vcenter')">保存</el-button>
+                    <el-button :loading="testing" :disabled="!ids.vmware.vcenter" @click="test('vmware', 'vcenter')">连通性测试</el-button>
+                    <el-button type="danger" plain :disabled="!ids.vmware.vcenter" @click="remove('vmware', 'vcenter')">删除</el-button>
                   </el-form-item>
                   <el-tag v-if="resultOf('vmware', 'vcenter')" size="small"
                           :type="resultOf('vmware', 'vcenter').ok ? 'success' : 'danger'">
@@ -180,15 +193,15 @@
               </el-card>
             </el-col>
           </el-row>
-        </el-tab-pane>
+        </section>
 
         <!-- 通知渠道 -->
-        <el-tab-pane label="通知渠道" name="notify">
+        <section v-show="activeTab === 'notify'">
           <el-row :gutter="14">
-            <el-col v-for="p in notifyProviders" :key="p.key" :xs="24" :md="12">
+            <el-col v-for="p in notifyProviders" :key="p.key" :xs="24" :xl="12">
               <el-card class="provider-card" shadow="hover">
                 <template #header><b>{{ p.label }} <span class="mono text-muted" style="font-weight:400">{{ p.key }}</span></b></template>
-                <el-form :model="forms.notify[p.key]" label-width="100px" size="small">
+                <el-form :disabled="!canEditConfig" :model="forms.notify[p.key]" label-width="100px" size="small">
                   <el-form-item label="Webhook">
                     <el-input v-model="forms.notify[p.key].webhook_url" type="textarea" :rows="2"
                               placeholder="群机器人 Webhook 完整地址；不修改请保持掩码" />
@@ -198,10 +211,10 @@
                               placeholder="群安全设置中的签名密钥；不修改请保持掩码" />
                   </el-form-item>
                   <el-form-item label="启用"><el-switch v-model="forms.notify[p.key].enabled" /></el-form-item>
-                  <el-form-item>
-                    <el-button type="primary" size="small" @click="save('notify', p.key)">保存</el-button>
-                    <el-button size="small" :disabled="!ids.notify[p.key]" @click="test('notify', p.key)">测试发送</el-button>
-                    <el-button size="small" type="danger" plain :disabled="!ids.notify[p.key]" @click="remove('notify', p.key)">删除</el-button>
+                  <el-form-item v-if="canEditConfig" class="config-actions">
+                    <el-button type="primary" :loading="saving" @click="save('notify', p.key)">保存</el-button>
+                    <el-button :loading="testing" :disabled="!ids.notify[p.key]" @click="test('notify', p.key)">测试发送</el-button>
+                    <el-button type="danger" plain :disabled="!ids.notify[p.key]" @click="remove('notify', p.key)">删除</el-button>
                   </el-form-item>
                   <el-tag v-if="resultOf('notify', p.key)" size="small"
                           :type="resultOf('notify', p.key).ok ? 'success' : 'danger'">
@@ -211,11 +224,11 @@
               </el-card>
             </el-col>
           </el-row>
-        </el-tab-pane>
+        </section>
 
         <!-- 分析参数 -->
-        <el-tab-pane label="分析参数" name="system">
-          <el-form :model="sysForm" label-width="180px" class="cfg-form" v-loading="loading">
+        <section v-show="activeTab === 'system'">
+          <el-form :disabled="!canEditConfig" :model="sysForm" label-width="180px" class="cfg-form" v-loading="loading">
             <el-form-item label="收到告警自动分析">
               <el-switch v-model="sysForm.auto_analysis" />
               <span class="text-muted" style="margin-left:10px">关闭后仅支持手动触发分析</span>
@@ -270,9 +283,9 @@
                 <div class="rule-head">
                   <el-input v-model="rule.name" placeholder="规则名称（可选）" style="max-width:220px" size="small" />
                   <el-switch v-model="rule.enabled" active-text="启用" inactive-text="停用" size="small" />
-                  <el-button link type="danger" size="small" @click="removeRule(idx)">删除</el-button>
+                  <el-button v-if="canEditConfig" link type="danger" size="small" @click="removeRule(idx)">删除</el-button>
                 </div>
-                <el-form label-width="110px" size="small" class="rule-form">
+                <el-form :disabled="!canEditConfig" label-width="110px" size="small" class="rule-form">
                   <el-form-item label="告警级别">
                     <el-select v-model="rule.severities" multiple collapse-tags collapse-tags-tooltip
                                placeholder="不限" style="width:100%">
@@ -292,7 +305,7 @@
                         <el-time-picker v-model="tr.start" format="HH:mm" value-format="HH:mm" placeholder="开始" style="width:110px" />
                         <span>-</span>
                         <el-time-picker v-model="tr.end" format="HH:mm" value-format="HH:mm" placeholder="结束" style="width:110px" />
-                        <el-button link type="danger" size="small" @click="rule.time_ranges.splice(ti, 1)">移除</el-button>
+                        <el-button v-if="canEditConfig" link type="danger" size="small" @click="rule.time_ranges.splice(ti, 1)">移除</el-button>
                       </div>
                       <el-button size="small" plain @click="rule.time_ranges.push({ start: '', end: '' })">+ 添加时段</el-button>
                     </div>
@@ -303,19 +316,19 @@
                   </el-form-item>
                 </el-form>
               </el-card>
-              <el-button type="primary" plain size="small" @click="addRule" :icon="Plus">+ 添加规则</el-button>
+              <el-button v-if="canEditConfig" type="primary" plain size="small" @click="addRule" :icon="Plus">+ 添加规则</el-button>
             </div>
-            <el-form-item>
+            <el-form-item v-if="canEditConfig" class="config-actions">
               <el-button type="primary" :loading="saving" @click="saveSystem">保存设置</el-button>
             </el-form-item>
           </el-form>
-        </el-tab-pane>
+        </section>
 
         <!-- AD 域认证 -->
-        <el-tab-pane label="AD 域认证" name="ad">
+        <section v-show="activeTab === 'ad'">
           <el-alert type="info" :closable="false" style="margin-bottom:12px"
                     title="启用后：本地密码校验失败会自动尝试 AD 域认证；域账号首次登录按默认角色自动建号，可在「用户与权限」中调整。域控不可用时本地账号仍可登录。" />
-          <el-form :model="forms.auth.ad" label-width="130px" class="cfg-form" v-loading="loading">
+          <el-form :disabled="!canEditConfig" :model="forms.auth.ad" label-width="130px" class="cfg-form" v-loading="loading">
             <el-form-item label="域控地址">
               <el-input v-model="forms.auth.ad.server_url"
                         placeholder="ldaps://10.0.0.5:636（加密）或 ldap://10.0.0.5:389" />
@@ -357,7 +370,7 @@
             <el-form-item label="启用">
               <el-switch v-model="forms.auth.ad.enabled" />
             </el-form-item>
-            <el-form-item>
+            <el-form-item v-if="canEditConfig" class="config-actions">
               <el-button type="primary" :loading="saving" @click="save('auth', 'ad')">保存</el-button>
               <el-button :loading="adTesting" @click="openAdTest">测试域账号</el-button>
               <el-tag v-if="adTestResult" :type="adTestResult.ok ? 'success' : 'danger'"
@@ -366,9 +379,9 @@
               </el-tag>
             </el-form-item>
           </el-form>
-        </el-tab-pane>
-      </el-tabs>
-    </el-card>
+        </section>
+      </el-card>
+    </div>
 
     <el-dialog v-model="adTestOpen" title="测试 AD 域账号" width="420px">
       <el-alert type="info" :closable="false" style="margin-bottom:12px"
@@ -390,8 +403,8 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { computed, onMounted, reactive, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import api from '../../utils/api'
@@ -399,19 +412,27 @@ import { SEVERITY_LABELS } from '../../utils/format'
 import { useAuthStore } from '../../stores/auth'
 
 const route = useRoute()
-const router = useRouter()
 const auth = useAuthStore()
 
-const TABS = ['zabbix', 'llm', 'logs', 'vmware', 'notify', 'system', 'ad']
+const configGroups = [
+  { label: '数据接入', items: [
+    { key: 'zabbix', label: 'Zabbix', hint: '监控数据与告警来源' },
+    { key: 'logs', label: '日志平台', hint: '日志流与字段映射' },
+    { key: 'vmware', label: 'VMware vCenter', hint: '虚拟机与宿主机数据来源' },
+  ] },
+  { label: '智能分析', items: [
+    { key: 'llm', label: '大模型', hint: '选择默认模型和调用优先级' },
+    { key: 'system', label: '分析参数', hint: '时间窗口、降噪与自动分析规则' },
+  ] },
+  { label: '通知与认证', items: [
+    { key: 'notify', label: '通知渠道', hint: '测试发送会向已保存的渠道投递消息' },
+    { key: 'ad', label: 'AD 域认证', hint: '目录服务与域用户登录' },
+  ] },
+]
+const configItems = configGroups.flatMap(group => group.items)
+const currentConfig = computed(() => configItems.find(item => item.key === route.params.tab) || configItems[0])
+const activeTab = computed(() => currentConfig.value.key)
 const canEditConfig = computed(() => auth.has('config.edit'))
-const activeTab = ref(TABS.includes(route.params.tab) ? route.params.tab : 'zabbix')
-
-watch(() => route.params.tab, (t) => {
-  if (TABS.includes(t)) activeTab.value = t
-})
-function onTabChange(name) {
-  router.replace(`/settings/${name}`)
-}
 
 const llmProviders = [
   { key: 'deepseek', label: 'DeepSeek', base: 'https://api.deepseek.com', model: 'deepseek-chat' },
@@ -671,6 +692,29 @@ onMounted(loadAll)
 </script>
 
 <style scoped>
+.config-layout { display: grid; grid-template-columns: 184px minmax(0, 1fr); gap: 16px; align-items: start; }
+.config-nav { padding: 12px; border: 1px solid var(--el-border-color-light); border-radius: 12px; background: var(--el-bg-color); }
+.config-nav section + section { border-top: 1px solid var(--el-border-color-lighter); margin-top: 10px; padding-top: 10px; }
+.config-nav h3 { color: var(--el-text-color-secondary); font-size: 12px; margin: 6px 10px; }
+.config-nav a { display: block; padding: 10px; border-radius: 7px; font-size: 14px; text-decoration: none; color: var(--el-text-color-regular); }
+.config-nav a:hover, .config-nav a.selected { background: var(--el-color-primary-light-9); color: var(--el-color-primary); }
+.config-nav a.selected { font-weight: 600; }
+.config-actions { border-top: 1px solid var(--el-border-color-lighter); padding-top: 16px; margin-bottom: 0; }
+.config-actions :deep(.el-form-item__content) { gap: 8px; margin-left: 0 !important; }
+.config-actions :deep(.el-button) { margin-left: 0; }
+.config-actions :deep(.el-button--danger) { margin-left: auto; }
+@media (max-width: 980px) {
+  .config-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .config-nav section { display: flex; flex-wrap: wrap; align-items: center; }
+  .config-nav a { padding: 7px; }
+  .config-nav section + section { margin-top: 5px; padding-top: 5px; }
+}
+@media (max-width: 600px) {
+  .config-panel :deep(.el-form-item) { display: block; }
+  .config-panel :deep(.el-form-item__label) { width: auto !important; }
+  .config-panel :deep(.el-form-item__content) { margin-left: 0 !important; }
+}
+
 .cfg-form {
   max-width: 680px;
 }

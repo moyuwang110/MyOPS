@@ -1,6 +1,6 @@
 <template>
   <div class="page-container">
-    <h2 class="page-title">Vcenter</h2>
+    <h2 class="page-title">虚拟化监控</h2>
 
     <el-card shadow="never">
       <div class="toolbar">
@@ -52,12 +52,15 @@
             <span v-else-if="col.key === 'overall_status'">
               <el-tag :type="statusTagType(row.overall_status)" size="small">{{ row.overall_status || '-' }}</el-tag>
             </span>
-            <span v-else-if="col.key === 'guest_ip'" class="mono">{{ row.guest_ip || '-' }}</span>
+            <div v-else-if="col.key === 'guest_ip'">
+              <div class="mono">{{ row.guest_ip || '—' }}</div>
+              <AssetLookup :row="row" />
+            </div>
             <span v-else>{{ row[col.prop] || '-' }}</span>
           </template>
         </el-table-column>
         <template #empty>
-          <el-empty description="暂无虚拟机数据" />
+          <el-empty :description="keyword ? '没有匹配的虚拟机，请检查主机名或 IP' : '暂无虚拟机数据'" />
         </template>
       </el-table>
     </el-card>
@@ -65,9 +68,11 @@
 </template>
 
 <script setup>
+import AssetLookup from '../../components/AssetLookup.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
+import { useRoute } from 'vue-router'
 import Sortable from 'sortablejs'
 import api from '../../utils/api'
 
@@ -89,7 +94,7 @@ const defaultColumns = [
 const rows = ref([])
 const summary = ref({ total: 0, powered_on: 0, powered_off: 0, suspended: 0 })
 const loading = ref(false)
-const keyword = ref('')
+const keyword = ref(String(useRoute().query.keyword || '').trim())
 const powerFilter = ref('')
 const tableRef = ref(null)
 let sortable = null

@@ -1,6 +1,6 @@
 <template>
   <div class="page-container">
-    <h2 class="page-title">资产列表</h2>
+    <h2 class="page-title">资产台账</h2>
 
     <el-card shadow="never">
       <el-tabs v-model="activeType" @tab-change="onTypeChange">
@@ -79,9 +79,10 @@
             <span v-else>{{ row[col.key] || '-' }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="150" fixed="right">
+        <el-table-column label="操作" width="246" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" size="small" @click="openDetail(row)">详情</el-button>
+            <AssetLookup :row="row" />
             <el-button link type="primary" size="small" @click="openEdit(row)">编辑</el-button>
             <el-button link type="danger" size="small" @click="remove(row)">删除</el-button>
           </template>
@@ -273,6 +274,7 @@
 </template>
 
 <script setup>
+import AssetLookup from '../../components/AssetLookup.vue'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { Plus, Refresh, Search, Connection, Setting, ArrowUp, ArrowDown, Download, Upload } from '@element-plus/icons-vue'

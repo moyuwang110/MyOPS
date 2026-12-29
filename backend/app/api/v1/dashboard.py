@@ -57,6 +57,7 @@ async def integration_status(db: AsyncSession = Depends(get_db)) -> dict:
 
 @router.get("/summary", summary="总览：告警统计/分析成功率/最新告警/集成状态")
 async def summary(
+    pending_only: bool = False,
     min_severity: int = Query(0, ge=0, le=5, description="仅统计不低于该级别的告警（0-5）"),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
@@ -113,7 +114,11 @@ async def summary(
     success = sum(1 for a in analyzed if a.analysis_status == ANALYSIS_SUCCESS)
     success_rate = round(success / len(analyzed) * 100, 1) if analyzed else None
 
-    latest = await alert_service.list_alerts(db, page=1, page_size=10, severities=severity_labels)
+    latest = await alert_service.list_alerts(
+        db, page=1, page_size=5 if pending_only else 10, severities=severity_labels,
+        status=ALERT_PROBLEM if pending_only else None,
+        sort_by="severity" if pending_only else None,
+    )
 
     # 未恢复告警主机 TOP5（按当前未恢复告警数量）
     problem_host_stmt = select(Alert.host, func.count(Alert.id).label("cnt")).where(
@@ -176,6 +181,7 @@ async def summary(
             "success_rate": success_rate,
         },
         "latest_alerts": latest["items"],
+        **({"pending_total": latest["total"]} if pending_only else {}),
         "problem_hosts_top": problem_hosts_top,
         "recent_resolved": recent_resolved,
         "report_total": report_total,

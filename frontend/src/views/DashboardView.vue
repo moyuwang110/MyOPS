@@ -1,22 +1,23 @@
 <template>
   <div class="page-container">
     <div class="ops-heading">
-      <div><h2 class="page-title">运行总览</h2><span class="text-muted">告警趋势、系统集成与主机资源</span></div>
+      <div><h2 class="page-title">运行总览</h2><span class="text-muted">待处理队列按严重程度优先，同级按发生时间倒序</span></div>
       <div class="ops-actions">
         <el-button v-if="auth.has('log.view')" @click="router.push('/apm')">服务拓扑</el-button>
         <el-button type="primary" :loading="refreshing" @click="refresh">刷新</el-button>
       </div>
     </div>
+    <el-alert v-if="loadError" type="warning" title="刷新失败，当前统计可能不是最新数据" :closable="false" />
     <StatStrip :items="statCards" />
 
     <el-card shadow="never" style="margin-top: 14px">
       <template #header>
         <div class="card-header-flex">
-          <span>最新告警 TOP5</span>
-          <el-link type="primary" @click="$router.push('/alerts')">全部告警</el-link>
+          <span>待处理告警 · 前 5 条</span>
+          <el-link type="primary" @click="$router.push('/alerts')">查看全部待处理</el-link>
         </div>
       </template>
-      <el-table :data="latestTop5" size="small" stripe style="width: 100%">
+      <el-table v-loading="queueLoading" :data="latestTop5" size="small" stripe style="width: 100%">
         <el-table-column prop="host" label="主机" min-width="130" show-overflow-tooltip />
         <el-table-column prop="title" label="告警" min-width="220" show-overflow-tooltip />
         <el-table-column label="级别" width="90">
@@ -24,10 +25,8 @@
             <el-tag :type="severityTag(row.severity)" size="small">{{ row.severity || '-' }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="86">
-          <template #default="{ row }">
-            <el-tag :type="alertTag(row.status).type" size="small">{{ alertTag(row.status).label }}</el-tag>
-          </template>
+        <el-table-column label="发生时间" width="170">
+          <template #default="{ row }">{{ fmtTime(row.occurred_at) }}</template>
         </el-table-column>
         <el-table-column label="分析" width="90">
           <template #default="{ row }">
@@ -36,14 +35,14 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="110" fixed="right">
+        <el-table-column label="操作" width="145" fixed="right">
           <template #default="{ row }">
-            <el-link type="primary" @click="$router.push(`/alerts/${row.event_id}`)">工作台</el-link>
-            <el-link v-if="row.status !== 'resolved'" type="danger" style="margin-left: 8px"
-                     :disabled="resolvingId === row.id" @click="closeAlert(row)">关闭</el-link>
+            <el-link type="primary" @click="$router.push(`/alerts/${row.event_id}`)">处置</el-link>
+            <el-link v-if="auth.has('alert.close')" type="danger" style="margin-left: 8px"
+                     :disabled="resolvingId === row.id" @click="closeAlert(row)">标记恢复</el-link>
           </template>
         </el-table-column>
-        <template #empty><el-empty description="暂无告警" :image-size="60" /></template>
+        <template #empty><el-empty :description="loadError ? '告警加载失败，请刷新重试' : '暂无待处理告警'" :image-size="60" /></template>
       </el-table>
     </el-card>
 
@@ -68,7 +67,7 @@
       </el-col>
       <el-col :xs="24" :md="12">
         <el-card shadow="never">
-          <template #header>告警恢复状态</template>
+          <template #header>近 24 小时告警恢复状态</template>
           <EChart v-if="total24h > 0" :option="statusOption" height="200px" />
           <el-empty v-else description="近 24 小时无告警" :image-size="60" />
         </el-card>
@@ -91,7 +90,7 @@
       </el-col>
     </el-row>
 
-    <el-card shadow="never" style="margin-top: 14px">
+    <el-card v-if="auth.has('asset.view')" shadow="never" style="margin-top: 14px">
       <template #header>
         <div class="card-header-flex">
           <span>资产中心概览</span>
@@ -162,7 +161,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '../utils/api'
 import { getDashboardSummary } from '../utils/dashboard'
 import EChart from '../components/EChart.vue'
-import { alertTag, analysisTag, severityTag } from '../utils/format'
+import { fmtTime, analysisTag, severityTag } from '../utils/format'
 import { useThemeStore } from '../stores/theme'
 
 const theme = useThemeStore()
@@ -172,6 +171,7 @@ const summary = reactive({
   severity_dist: {},
   status_dist: { problem: 0, resolved: 0 },
   analysis: { success: 0, failed: 0, processing: 0, pending: 0, success_rate: null },
+  pending_total: null,
   latest_alerts: [],
   report_total: 0,
   integrations: [],
@@ -192,16 +192,14 @@ const total24h = computed(() => summary.total_24h)
 const hasSeverity = computed(() => Object.keys(summary.severity_dist).length > 0)
 const latestTop5 = computed(() => (summary.latest_alerts || []).slice(0, 5))
 
+const queueLoading = ref(false)
+const loadError = ref(false)
 const statCards = computed(() => [
-  { label: '24 小时告警', value: summary.total_24h, icon: 'Bell', color: '#409eff', bg: 'rgba(64,158,255,.12)', to: '/alerts' },
-  { label: '分析成功率', value: summary.analysis.success_rate == null ? '-' : `${summary.analysis.success_rate}%`, icon: 'CircleCheck', color: '#67c23a', bg: 'rgba(103,194,58,.12)', to: '/reports' },
-  { label: '待处理告警', value: summary.status_dist.problem || 0, icon: 'Warning', color: '#f56c6c', bg: 'rgba(245,108,108,.12)', to: '/alerts' },
-  { label: '受监控主机', value: hostUsage.available ? hostUsage.host_total : '-', icon: 'Monitor', color: '#909399', bg: 'rgba(144,147,153,.12)' },
-  { label: '分析报告', value: summary.report_total ?? 0, icon: 'Document', color: '#9b59b6', bg: 'rgba(155,89,182,.12)', to: '/reports' },
-  { label: '启用集成', value: enabledCount.value, icon: 'Connection', color: '#e6a23c', bg: 'rgba(230,162,60,.12)', to: '/settings' },
+  { label: '待处理 · 全部时段', value: summary.pending_total, icon: 'Bell', color: 'var(--el-color-danger)', bg: 'var(--el-color-danger-light-9)', to: '/alerts' },
+  { label: '近 24 小时新增', value: summary.total_24h, icon: 'TrendCharts', color: 'var(--el-color-primary)', bg: 'var(--el-color-primary-light-9)' },
+  { label: '近 24 小时分析成功率', value: summary.analysis.success_rate == null ? '—' : summary.analysis.success_rate + '%', icon: 'CircleCheck', color: 'var(--el-color-success)', bg: 'var(--el-color-success-light-9)', to: auth.has('report.view') ? '/reports' : null },
+  { label: '已启用但测试失败', value: summary.integrations.filter(i => i.enabled && i.last_test_ok === false).length, icon: 'Connection', color: 'var(--el-color-warning)', bg: 'var(--el-color-warning-light-9)', to: auth.has('config.view') ? '/settings' : null },
 ])
-
-const enabledCount = computed(() => summary.integrations.filter((i) => i.enabled).length)
 
 const groupedIntegrations = computed(() => {
   const labels = { zabbix: 'Zabbix', llm: '大模型', log_platform: '日志平台', notify_channel: '通知渠道' }
@@ -334,8 +332,16 @@ const statusOption = computed(() => ({
 }))
 
 async function load() {
-  const { data } = await getDashboardSummary()
-  Object.assign(summary, data)
+  queueLoading.value = true
+  try {
+    const { data } = await getDashboardSummary({ pending_only: true })
+    Object.assign(summary, data)
+    loadError.value = false
+  } catch {
+    loadError.value = true
+  } finally {
+    queueLoading.value = false
+  }
 }
 
 async function loadHostUsage() {
@@ -350,16 +356,12 @@ async function loadHostUsage() {
 
 const resolvingId = ref(null)
 
-function go(path) {
-  if (path) router.push(path)
-}
-
 async function closeAlert(row) {
   try {
     await ElMessageBox.confirm(
-      `确认关闭「${row.host} - ${row.title}」？关闭后该告警将标记为已恢复。`,
-      '关闭告警',
-      { type: 'warning', confirmButtonText: '关闭', cancelButtonText: '取消' },
+      `确认标记「${row.host} - ${row.title}」为已恢复？请先核实故障已经消除。`,
+      '标记恢复',
+      { type: 'warning', confirmButtonText: '标记恢复', cancelButtonText: '取消' },
     )
   } catch {
     return
