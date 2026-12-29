@@ -14,6 +14,8 @@ from app.apm_objects import router
 from app.apm_store import init
 init()
 backend.include_router(router)
+from app.apm_topology import router as topology_router
+backend.include_router(topology_router)
 log = logging.getLogger(__name__)
 active = contextvars.ContextVar("request_trace", default=None)
 pending = queue.Queue(5000)

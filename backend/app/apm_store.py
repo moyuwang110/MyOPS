@@ -59,7 +59,15 @@ def evidence(host,hid,start,end):
         ORDER BY errors DESC,p95 DESC LIMIT 15 FORMAT JSONEachRow"""
     rows=[json.loads(line) for line in ch(sql).splitlines()]
     for row in rows: row['name']=names[row['source']]
-    return dict(start=start,end=end,rows=rows,reason='' if rows else '关联对象在该窗口无数据')
+    context={'绑定服务':list(names.values())[:10]}
+    try:
+        snapshot=json.loads((directory/'topology.json').read_text())
+        if any(o['ip']==snapshot['ip'] and o['kind']=='local' for o in matches):
+            context.update({'入口端口':snapshot['port'],'容器角色':list(snapshot['services']),
+                            '快照时间戳':snapshot['time']})
+    except (OSError,ValueError,KeyError):
+        pass
+    return dict(start=start,end=end,rows=rows,topology=context,reason='' if rows else '关联对象在该窗口无数据')
 
 async def correlate(ctx,host,hid,start,end):
     import asyncio
