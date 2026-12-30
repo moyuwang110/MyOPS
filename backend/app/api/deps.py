@@ -75,10 +75,19 @@ async def get_current_user(
     from app.resource_access import Scope
     limited = user.role != "super_admin" and await db.get(Scope, user.id) is not None
     request.state.limited = limited
+    endpoint = request.scope.get("endpoint")
+    if getattr(endpoint, "__module__", "") == "app.api.v1.ipam" and request.method != "GET":
+        from app.services.rbac_service import has_permission
+        if limited or not await has_permission(db, user, "asset.edit"):
+            raise BizError("无权修改 IP 资源", code="forbidden", http_status=403)
     if limited:
-        from app.api.v1.auth import me, logout, change_password
+        from app.api.v1.auth import me, logout, change_password, update_profile
         from app.resource_access import desk, handle, performance
-        if request.scope.get("endpoint") not in {me, logout, change_password, desk, handle, performance}:
+        module = getattr(endpoint, "__module__", "")
+        # Shared modules retain their own per-operation role checks.
+        shared = module in {"app.api.v1.assets", "app.api.v1.logs", "app.api.v1.kb"}
+        shared |= module == "app.api.v1.ipam" and request.method == "GET"
+        if not shared and endpoint not in {me, logout, change_password, update_profile, desk, handle, performance}:
             raise BizError("当前账号仅可访问授权工作台", code="resource_limited", http_status=403)
     return username
 

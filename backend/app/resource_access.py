@@ -146,6 +146,7 @@ def alert_filter(hosts):
 async def desk(page:int=1, state:Literal["problem","resolved"]="problem", host:str="",
                ctx=Depends(access),db=Depends(get_db)):
     r,p,hosts,user=ctx
+    check("alert.view" in p)
     rows=[]
     total=0
     notices=[]

@@ -17,12 +17,23 @@ test('sidebar, search and deep links', () => {
   assert.equal(pages.get('/workbench').parent, '/dashboard')
 })
 test('permission filtering also covers section links and screen', () => {
-  for (const [perm, count] of [['alert.view', 4], ['report.view', 3], ['asset.view', 6], ['config.view', 8], ['none', 0]]) {
+  for (const [perm, count] of [['alert.view', 12], ['report.view', 11], ['asset.view', 9], ['config.view', 16], ['none', 8]]) {
     const nav = navigationFor(p => p === perm, tabs)
     assert.equal(nav.shortcuts.length, count)
     assert.equal(nav.showScreen, perm === 'alert.view')
     assert.equal(nav.pages.has('/workbench'), perm === 'alert.view')
-    assert.equal(nav.pages.has('/assets/types'), perm === 'asset.view')
+    assert.equal(nav.pages.has('/assets/types'), true)
     assert.equal(nav.pages.has('/report-output/runtime'), perm === 'report.view')
+  }
+})
+
+test('scoped navigation keeps shared pages without exposing global alerts', () => {
+  for (const canAlert of [false, true]) {
+    const nav = navigationFor(p => p !== 'alert.view' || canAlert, tabs, true)
+    const paths = nav.shortcuts.map(i => i.path)
+    for (const path of ['/assets','/assets/topology','/ipam','/logs','/logs/analysis','/kb']) assert.ok(paths.includes(path))
+    assert.equal(paths.includes('/resources'), canAlert)
+    assert.equal(nav.showScreen, false)
+    assert.ok(!paths.some(p => ['/alerts','/dashboard','/users','/apm'].includes(p)))
   }
 })

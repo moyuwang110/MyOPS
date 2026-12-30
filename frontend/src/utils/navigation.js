@@ -61,9 +61,13 @@ const sections = {
   ],
 }
 
-export function navigationFor(has, settingsTabs) {
-  const allowed = item => has(item.perm)
-  const sidebar = menus.flatMap(item => {
+const common = new Set(['/assets', '/assets/topology', '/ipam', '/logs', '/logs/analysis', '/kb'])
+export function navigationFor(has, settingsTabs, limited = false) {
+  const allowed = item => common.has(item.path) || (has(item.perm) && (!limited || item.path === '/resources'))
+  const entries = limited
+    ? [{ title: '我的告警', icon: 'Bell', path: '/resources', perm: 'alert.view' }, ...menus]
+    : menus
+  const sidebar = entries.flatMap(item => {
     if (!item.children) return allowed(item) ? [item] : []
     const children = item.children.filter(allowed)
     return children.length ? [{ ...item, children }] : []

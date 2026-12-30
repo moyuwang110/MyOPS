@@ -30,7 +30,7 @@
               <template #header>
                 <div class="card-header-flex">
                   <span>网段列表</span>
-                  <el-button type="primary" size="small" :icon="Plus" @click="openSubnetDialog()">新建网段</el-button>
+                  <el-button v-if="canEditIp" type="primary" size="small" :icon="Plus" @click="openSubnetDialog()">新建网段</el-button>
                 </div>
               </template>
               <div v-loading="subnetLoading" class="subnet-list">
@@ -54,9 +54,9 @@
                     </el-link>
                   </div>
                   <div class="subnet-actions" @click.stop>
-                    <el-button link type="primary" size="small" :loading="scanningId === s.id" @click="scanSubnet(s)">扫描</el-button>
-                    <el-button link type="primary" size="small" @click="openSubnetDialog(s)">编辑</el-button>
-                    <el-button link type="danger" size="small" @click="removeSubnet(s)">删除</el-button>
+                    <el-button v-if="canEditIp" link type="primary" size="small" :loading="scanningId === s.id" @click="scanSubnet(s)">扫描</el-button>
+                    <el-button v-if="canEditIp" link type="primary" size="small" @click="openSubnetDialog(s)">编辑</el-button>
+                    <el-button v-if="canEditIp" link type="danger" size="small" @click="removeSubnet(s)">删除</el-button>
                   </div>
                 </div>
                 <el-empty v-if="!subnets.length" description="尚未创建网段" :image-size="60" />
@@ -72,9 +72,9 @@
                     {{ currentSubnet ? `${currentSubnet.name || currentSubnet.cidr} · 地址明细` : '地址明细' }}
                   </span>
                   <div v-if="currentSubnet">
-                    <el-button size="small" :icon="Refresh" :loading="scanningId === currentSubnet.id"
+                    <el-button v-if="canEditIp" size="small" :icon="Refresh" :loading="scanningId === currentSubnet.id"
                                @click="scanSubnet(currentSubnet)">立即扫描</el-button>
-                    <el-button size="small" type="primary" :icon="Plus" @click="openAssignDialog(null)">手工登记</el-button>
+                    <el-button v-if="canEditIp" size="small" type="primary" :icon="Plus" @click="openAssignDialog(null)">手工登记</el-button>
                   </div>
                 </div>
               </template>
@@ -135,11 +135,11 @@
                         <div v-if="row.purpose">用途：{{ row.purpose }}</div>
                         <div v-if="row.last_seen_at">最近在线：{{ fmtTime(row.last_seen_at) }}</div>
                         <div v-if="row.conflict" class="ip-tip-danger">冲突：{{ row.conflict_reason }}</div>
-                        <div class="ip-tip-actions">点击{{ row.assigned_to || row.source === 'manual' ? '查看 / 释放' : '登记' }}</div>
+                        <div v-if="canEditIp" class="ip-tip-actions">点击{{ row.assigned_to || row.source === 'manual' ? '查看 / 释放' : '登记' }}</div>
                       </div>
                     </template>
                     <div :class="['ip-cell', `ip-${row.status}`, { 'ip-has-manual': row.source === 'manual' }]"
-                         @click="openAssignDialog(row)">
+                         @click="canEditIp && openAssignDialog(row)">
                       <span class="ip-cell-num">{{ ipLast(row.ip) }}</span>
                     </div>
                   </el-tooltip>
@@ -170,7 +170,7 @@
           <template #header>
             <div class="card-header-flex">
               <span>VLAN 列表</span>
-              <el-button type="primary" size="small" :icon="Plus" @click="openVlanDialog()">新建 VLAN</el-button>
+              <el-button v-if="canEditIp" type="primary" size="small" :icon="Plus" @click="openVlanDialog()">新建 VLAN</el-button>
             </div>
           </template>
           <el-table :data="vlans" v-loading="vlanLoading" stripe border size="small">
@@ -183,8 +183,8 @@
             </el-table-column>
             <el-table-column label="操作" width="120" fixed="right">
               <template #default="{ row }">
-                <el-button link type="primary" size="small" @click="openVlanDialog(row)">编辑</el-button>
-                <el-button link type="danger" size="small" @click="removeVlan(row)">删除</el-button>
+                <el-button v-if="canEditIp" link type="primary" size="small" @click="openVlanDialog(row)">编辑</el-button>
+                <el-button v-if="canEditIp" link type="danger" size="small" @click="removeVlan(row)">删除</el-button>
               </template>
             </el-table-column>
             <template #empty><el-empty description="尚未创建 VLAN" :image-size="60" /></template>
@@ -335,6 +335,9 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '../../utils/api'
 import { fmtTime } from '../../utils/format'
 
+import { useAuthStore } from '../../stores/auth'
+const auth = useAuthStore()
+const canEditIp = computed(() => !auth.limited && auth.has('asset.edit'))
 const router = useRouter()
 const activeTab = ref('subnets')
 

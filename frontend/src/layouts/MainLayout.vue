@@ -143,7 +143,7 @@ const pwdForm = reactive({ oldPassword: '', newPassword: '', confirmPassword: ''
 
 const destination = ref('')
 const settingsTabs = router.getRoutes().find(r => r.name === 'settings')?.meta.children || []
-const navigation = computed(() => navigationFor(perm => auth.has(perm), settingsTabs))
+const navigation = computed(() => navigationFor(perm => auth.has(perm), settingsTabs, auth.limited))
 const visibleMenus = computed(() => navigation.value.sidebar)
 const shortcuts = computed(() => navigation.value.shortcuts)
 const section = computed(() => navigation.value.pages.get(route.path))

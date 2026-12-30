@@ -2,7 +2,7 @@
 <el-card v-if="auth.isAdmin" shadow="never" style="margin-bottom:18px">
 <div class="bar"><strong>资源授权</strong><el-button @click="load" :loading="busy">刷新</el-button>
 <el-button type="primary" plain @click="preview">从 Zabbix 导入建议</el-button></div>
-<p>按主机授权，包含该主机的所有告警。限制后仅开放专属工作台，未限制的账号沿用原角色权限。</p>
+<p>按主机授权，包含该主机的所有告警。限制后保留资产中心、日志中心和知识库，告警与关联 APM 按授权范围展示。</p>
 <el-table :data="data.users" v-loading="busy">
 <el-table-column label="用户"><template #default="{row}">{{row.name}} · {{row.login}}</template></el-table-column>
 <el-table-column label="资源范围" min-width="200"><template #default="{row}">{{row.rules?describe(row.rules):'沿用原角色（未限制）'}}</template></el-table-column>
@@ -24,7 +24,7 @@
 <el-form-item label="Zabbix 主机组"><el-select v-model="r.groups" multiple filterable clearable><el-option v-for="g in data.groups" :key="g.groupid" :value="g.groupid" :label="g.name"/></el-select></el-form-item>
 <el-form-item label="额外主机"><el-select v-model="r.hosts" multiple filterable clearable><el-option v-for="h in data.hosts" :key="h.id" :value="h.id" :label="h.name"/></el-select></el-form-item>
 <el-checkbox v-model="r.handle">确认和关闭告警</el-checkbox><el-checkbox v-model="r.apm">关联 APM 摘要</el-checkbox>
-<p>实际权限仍受角色限制。范围取并集，空范围禁止查看任何主机。</p>
+<p>实际权限仍受角色限制。范围取并集，空范围不显示任何主机告警。</p>
 <el-checkbox v-model="r.notify">工作台站内提醒</el-checkbox>
 <el-select v-if="r.notify" v-model="r.severity"><el-option v-for="(s,i) in levels" :key="i" :value="i" :label="s+'及以上'"/></el-select>
 <h4>匹配 {{matched(r).length}} 台主机</h4>
@@ -49,7 +49,7 @@ onMounted(()=>auth.isAdmin&&load())
 async function preview(){suggestions.value=(await api.get('/resources/suggestions')).data;show.value=true}
 function edit(u,x){user.value=u;r.value=JSON.parse(JSON.stringify(x||u.rules||{groups:[],hosts:[],servers:false,handle:false,apm:false,notify:true,severity:3}));show.value=false;open.value=true}
 async function save(){
-await ElMessageBox.confirm('将 '+user.value.name+' 限制到 '+matched(r.value).length+' 台主机，原有其他模块将不可访问。确认覆盖该用户的范围？','确认授权')
+await ElMessageBox.confirm('将 '+user.value.name+' 限制到 '+matched(r.value).length+' 台主机，资产、日志和知识库仍可访问。确认覆盖该用户的范围？','确认授权')
 await api.put('/resources/settings/'+user.value.id,r.value);open.value=false;ElMessage.success('已保存');await load()}
 async function reset(u){await ElMessageBox.confirm('解除后 '+u.name+' 将恢复原角色的全局访问范围。','解除资源限制',{type:'warning'});await api.delete('/resources/settings/'+u.id);await load()}
 </script>

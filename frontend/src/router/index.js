@@ -2,8 +2,9 @@ import { createRouter, createWebHashHistory } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '../stores/auth'
 
+import { navigationFor } from '../utils/navigation'
+
 const routes = [
-  { path: '/resources', name: 'resources', component: () => import('../views/ResourceDesk.vue') },
   { path: '/login', name: 'login', component: () => import('../views/LoginView.vue'), meta: { public: true } },
   // 监控大屏：全屏独立路由，不使用主布局（无侧边栏）
   { path: '/screen', name: 'screen', component: () => import('../views/ScreenView.vue'), meta: { title: '可视化大屏' } },
@@ -12,6 +13,7 @@ const routes = [
     component: () => import('../layouts/MainLayout.vue'),
     redirect: '/dashboard',
     children: [
+      { path: 'resources', name: 'resources', component: () => import('../views/ResourceDesk.vue'), meta: { title: '我的告警', perm: 'alert.view' } },
       { path: 'dashboard', name: 'dashboard', component: () => import('../views/DashboardView.vue'), meta: { title: '运维首页', icon: 'Odometer' } },
       { path: 'workbench', name: 'workbench', component: () => import('../views/WorkbenchView.vue'), meta: { title: '告警工作台', icon: 'Platform' } },
       {
@@ -125,8 +127,12 @@ router.beforeEach(async (to) => {
     }
   }
   // 页面级权限拦截（例如普通用户直接输入 /users）
-  if (auth.limited && to.name !== 'resources') return { name:'resources' }
-  if (!auth.limited && to.name === 'resources') return { name:'dashboard' }
+  if (auth.limited) {
+    const paths = navigationFor(p => auth.has(p), [], true).shortcuts
+    if (!paths.some(item => item.path === to.path)) return { path: paths[0].path }
+  } else if (to.name === 'resources' || (to.name === 'dashboard' && !auth.has('alert.view'))) {
+    return { path: auth.has('alert.view') ? '/dashboard' : '/assets' }
+  }
   if (to.meta.perm && !auth.has(to.meta.perm)) {
     ElMessage.warning('当前账号无权访问该页面')
     return { name: 'dashboard' }

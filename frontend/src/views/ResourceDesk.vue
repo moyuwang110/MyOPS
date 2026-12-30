@@ -1,6 +1,5 @@
 <template>
-<main>
-<header><b>MYOPS　/　我的运维工作台</b><span>{{auth.username}}</span><el-button @click="logout">退出</el-button></header>
+<main class="page-container">
 <el-alert v-if="failed" title="资源加载失败，已隐藏旧数据，请重试" type="error" :closable="false"/>
 <section><h2>我的告警</h2><el-tag>{{d.hosts.length}} 台授权主机</el-tag><el-tag type="danger" v-if="d.notices.length">{{d.notices.length}}{{d.notices.length===500?'+':''}} 条未确认提醒</el-tag>
 <small>每分钟刷新 · {{stamp}}</small><el-button :loading="loading" @click="load">刷新</el-button></section>
@@ -29,8 +28,7 @@
 import {ref,onMounted,onUnmounted} from 'vue'
 import {ElMessageBox,ElNotification} from 'element-plus'
 import api from '../utils/api'
-import {useAuthStore} from '../stores/auth'
-const auth=useAuthStore(),empty={hosts:[],alerts:[],notices:[],total:0},d=ref(empty),state=ref('problem'),page=ref(1),host=ref(''),visible=ref(false),metrics=ref({}),stamp=ref(''),loading=ref(false),failed=ref(false)
+const empty={hosts:[],alerts:[],notices:[],total:0},d=ref(empty),state=ref('problem'),page=ref(1),host=ref(''),visible=ref(false),metrics=ref({}),stamp=ref(''),loading=ref(false),failed=ref(false)
 let timer,seq=0,previous
 const date=s=>s?new Date(/Z|[+-]\d\d:\d\d$/.test(s)?s:s+'Z').toLocaleString():'—'
 async function load(){
@@ -46,12 +44,11 @@ finally{if(id===seq)loading.value=false}}
 function change(){page.value=1;load()}
 async function perf(id){metrics.value=(await api.get('/resources/performance/'+id)).data;visible.value=true}
 async function act(row,op){await ElMessageBox.confirm(row.host+' · '+row.title,op==='ack'?'确认并忽略该告警？':'在 MYOPS 中关闭该告警？');await api.post('/resources/event/'+encodeURIComponent(row.id)+'/'+op);await load()}
-async function logout(){await auth.logout();location.hash='#/login'}
 onMounted(()=>{load();timer=setInterval(()=>{if(!loading.value)load()},60000)})
 onUnmounted(()=>{clearInterval(timer);seq++})
 </script>
 <style scoped>
-main{max-width:1460px;margin:auto;padding:24px;background:var(--el-bg-color);color:var(--el-text-color-primary);height:100vh;overflow:auto;box-sizing:border-box}
+main{max-width:1460px;margin:auto;padding:24px;background:var(--el-bg-color);color:var(--el-text-color-primary);box-sizing:border-box}
 header,section{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:18px}
 header{padding-bottom:18px;border-bottom:1px solid var(--el-border-color)}b{color:var(--el-color-primary);margin-right:auto}section small{margin-left:auto;color:var(--el-text-color-secondary)}.el-pagination{margin-top:18px}
 </style>

@@ -15,8 +15,7 @@ from app.integrations.logs.log_helpers import split_keywords
 from app.services import log_ai_service, log_analysis_service, log_service, zabbix_service
 
 router = APIRouter(prefix="/logs", tags=["logs"],
-                   dependencies=[Depends(get_current_user),
-                                 Depends(require_permission("log.view"))])
+                   dependencies=[Depends(get_current_user)])
 
 
 class LogAIRequest(BaseModel):
