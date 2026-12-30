@@ -67,7 +67,7 @@ async def login(body: LoginRequest, request: Request, response: Response,
 
 
 @router.get("/me", summary="当前登录用户（含角色与权限）")
-async def me(username: str = Depends(get_current_user),
+async def me(request: Request, username: str = Depends(get_current_user),
              db: AsyncSession = Depends(get_db)) -> dict[str, object]:
     user = await auth_service.get_user_by_username(db, username)
     if user is None:
@@ -75,6 +75,7 @@ async def me(username: str = Depends(get_current_user),
     from app.services import rbac_service
     return {
         "id": user.id,
+        "limited": request.state.limited,
         "username": user.username,
         "display_name": user.display_name or user.username,
         "avatar": user.avatar,

@@ -72,6 +72,14 @@ async def get_current_user(
         raise BizError("账号不存在或已被禁用", code="forbidden", http_status=403)
     # 缓存到请求上下文，避免同一次请求重复查用户
     request.state.current_user = user
+    from app.resource_access import Scope
+    limited = user.role != "super_admin" and await db.get(Scope, user.id) is not None
+    request.state.limited = limited
+    if limited:
+        from app.api.v1.auth import me, logout, change_password
+        from app.resource_access import desk, handle, performance
+        if request.scope.get("endpoint") not in {me, logout, change_password, desk, handle, performance}:
+            raise BizError("当前账号仅可访问授权工作台", code="resource_limited", http_status=403)
     return username
 
 

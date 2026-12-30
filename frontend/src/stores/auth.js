@@ -15,6 +15,7 @@ export const useAuthStore = defineStore('auth', () => {
   const roleName = ref('')
   const permissions = ref([])
   const permissionsLoaded = ref(false)
+  const limited = ref(false)
 
   const isAdmin = computed(() => role.value === 'super_admin')
 
@@ -34,6 +35,7 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function applyProfile(data) {
+    limited.value = !!data.limited
     username.value = data.username || ''
     avatar.value = data.avatar || ''
     role.value = data.role || ''
@@ -45,6 +47,7 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function clearProfile() {
+    limited.value = false
     role.value = ''
     roleName.value = ''
     permissions.value = []
@@ -104,6 +107,7 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   return {
+    limited,
     token, username, avatar, role, roleName, permissions, permissionsLoaded, isAdmin, has,
     login, logout, setSession, fetchProfile, updateProfile, changePassword,
   }

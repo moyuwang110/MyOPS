@@ -21,7 +21,9 @@ api.interceptors.response.use(
     const message = body?.message || error.message || '请求失败'
     const code = body?.code
 
-    if (status === 401 || code === 'unauthorized') {
+    if (status === 403 && code === 'resource_limited') {
+      window.location.reload()
+    } else if (status === 401 || code === 'unauthorized') {
       const path = window.location.hash.replace('#', '') || '/'
       if (!path.startsWith('/login')) {
         ElMessage.warning('登录已过期，请重新登录')

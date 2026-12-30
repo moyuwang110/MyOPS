@@ -3,6 +3,7 @@ import { ElMessage } from 'element-plus'
 import { useAuthStore } from '../stores/auth'
 
 const routes = [
+  { path: '/resources', name: 'resources', component: () => import('../views/ResourceDesk.vue') },
   { path: '/login', name: 'login', component: () => import('../views/LoginView.vue'), meta: { public: true } },
   // 监控大屏：全屏独立路由，不使用主布局（无侧边栏）
   { path: '/screen', name: 'screen', component: () => import('../views/ScreenView.vue'), meta: { title: '可视化大屏' } },
@@ -124,6 +125,8 @@ router.beforeEach(async (to) => {
     }
   }
   // 页面级权限拦截（例如普通用户直接输入 /users）
+  if (auth.limited && to.name !== 'resources') return { name:'resources' }
+  if (!auth.limited && to.name === 'resources') return { name:'dashboard' }
   if (to.meta.perm && !auth.has(to.meta.perm)) {
     ElMessage.warning('当前账号无权访问该页面')
     return { name: 'dashboard' }

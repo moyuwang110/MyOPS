@@ -171,6 +171,8 @@ def create_app() -> FastAPI:
     )
     register_exception_handlers(app)
     app.include_router(api_router)
+    from app.resource_access import router as resource_router
+    app.include_router(resource_router)
 
     @app.get("/healthz", tags=["system"])
     async def healthz() -> dict[str, bool]:
