@@ -210,6 +210,23 @@
                     <el-input v-model="forms.notify[p.key].secret" type="password" show-password
                               placeholder="群安全设置中的签名密钥；不修改请保持掩码" />
                   </el-form-item>
+                  <template v-if="p.key === 'feishu'">
+                    <el-form-item label="告警标题">
+                      <el-input v-model="forms.notify.feishu.card_title" maxlength="80" show-word-limit />
+                    </el-form-item>
+                    <el-form-item label="消息模板">
+                      <el-input v-model="forms.notify.feishu.card_body" type="textarea" :rows="5" maxlength="500" show-word-limit />
+                      <div class="form-tip">变量：{ip} 主机 IP · {host} 主机名 · {status} 状态 · {alert} 告警 · {time} 北京时间 · {detail} 详情 · {severity} 级别 · {fix} 建议</div>
+                      <el-button link type="primary" @click="Object.assign(forms.notify.feishu, defaultCard)">恢复默认模板</el-button>
+                    </el-form-item>
+                    <el-form-item label="示例预览">
+                      <div style="width:100%;border:1px solid var(--el-border-color);border-radius:8px;overflow:hidden;overflow-wrap:anywhere">
+                        <strong style="display:block;background:var(--el-color-danger-light-9);color:var(--el-color-danger);padding:10px">{{ previewCard('card_title') }}</strong>
+                        <div style="white-space:pre-line;line-height:1.8;padding:10px">{{ previewCard('card_body') }}</div>
+                      </div>
+                      <div class="form-tip">示例不会发送。保存后用于飞书告警，测试发送仅检查连接。</div>
+                    </el-form-item>
+                  </template>
                   <el-form-item label="启用"><el-switch v-model="forms.notify[p.key].enabled" /></el-form-item>
                   <el-form-item v-if="canEditConfig" class="config-actions">
                     <el-button type="primary" :loading="saving" @click="save('notify', p.key)">保存</el-button>
@@ -452,6 +469,20 @@ function emptyLlm(p) {
   return { name: p.label, base_url: p.base, api_key: '', model: p.model, temperature: 0.2, priority: 100, is_default: false, enabled: false }
 }
 
+const defaultCard = {
+  card_title: '【{ip}:{status}】',
+  card_body: '告警信息：{alert}\n时间：{time}\n详情：{detail}\n修复建议：{fix}'
+}
+const sampleCard = {
+  ip: '192.0.2.10', host: 'db-01', status: '出现故障', severity: '严重',
+  alert: '数据库连接池使用率过高', time: '2026-12-30 09:15:00',
+  detail: '连接池已使用 96 / 100，持续 5 分钟',
+  fix: '按应用统计活跃连接；核查长事务和未释放的连接。'
+}
+function previewCard(key) {
+  const text = forms.notify.feishu[key]?.trim() || defaultCard[key]
+  return text.replace(/\{(\w+)\}/g, (token, k) => Object.hasOwn(sampleCard, k) ? sampleCard[k] : token)
+}
 const forms = reactive({
   zabbix: { url: '', api_token: '', username: '', password: '', verify_ssl: true, enabled: false },
   llm: Object.fromEntries(llmProviders.map((p) => [p.key, emptyLlm(p)])),
@@ -459,7 +490,7 @@ const forms = reactive({
     openobserve: { url: '', org: 'default', stream: 'default', username: '', password: '', host_field: 'host', message_field: 'message', level_field: 'level', source_field: 'service', verify_ssl: true, enabled: false },
   },
   notify: {
-    feishu: { webhook_url: '', secret: '', enabled: false },
+    feishu: { ...defaultCard, webhook_url: '', secret: '', enabled: false },
     wecom: { webhook_url: '', secret: '', enabled: false },
   },
   vmware: {

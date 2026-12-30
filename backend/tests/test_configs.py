@@ -140,3 +140,16 @@ async def test_cancel_default_clears_only_row(client, auth_headers):
     rows = (await client.get("/api/v1/configs?type=llm",
                              headers=auth_headers)).json()
     assert all(r["is_default"] is False for r in rows)
+
+
+async def test_feishu_template_roundtrip(client, auth_headers):
+    data = {"type":"notify_channel","provider":"feishu","name":"飞书","enabled":False,
+            "settings":{"webhook_url":"https://example.invalid/hook","card_title":"【{ip}】","card_body":"{alert} {fix}"}}
+    url = "/api/v1/configs"
+    result = await client.post(url,json=data,headers=auth_headers)
+    assert result.status_code == 200
+    rows = (await client.get(url,headers=auth_headers)).json()
+    config = next(r for r in rows if r["provider"]=="feishu")
+    assert config["settings"]["card_body"] == "{alert} {fix}"
+    data["settings"]["card_body"] = "{secret}"
+    assert (await client.post(url,json=data,headers=auth_headers)).status_code == 400

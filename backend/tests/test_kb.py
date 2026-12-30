@@ -233,3 +233,18 @@ async def test_alert_kb_match_api(auth_headers, client, db_session):
     assert resp.status_code == 200
     matches = resp.json()["matches"]
     assert matches and matches[0]["source_type"] == "review"
+
+
+async def test_batch_delete(client, auth_headers):
+    url = "/api/v1/kb"
+    ids = []
+    for i in range(2):
+        r = await client.post(url, json={"title":f"批量删除样例{i}"}, headers=auth_headers)
+        ids.append(r.json()["id"])
+    r = await client.post(url+"/batch-delete",json={"ids":[ids[0],99999999]},headers=auth_headers)
+    assert r.status_code == 409
+    r = await client.post(url+"/batch-delete",json={"ids":ids},headers=auth_headers)
+    assert r.json()["deleted"] == 2
+    assert (await client.get(url+"/"+str(ids[0]),headers=auth_headers)).status_code == 404
+    r = await client.get(url,params={"keyword":"批量删除样例"},headers=auth_headers)
+    assert r.json()["total"] == 0

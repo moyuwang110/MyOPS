@@ -11,6 +11,8 @@
 """
 from __future__ import annotations
 
+from uuid import uuid4
+
 import logging
 import re
 from datetime import timedelta
@@ -246,7 +248,7 @@ async def search(db: AsyncSession, *, keyword: str = "", host: str = "",
     if status:
         conds.append(KbItem.status == status)
 
-    stmt = select(KbItem)
+    stmt = select(KbItem).where(KbItem.status != "deleted")
     if conds:
         # 多关键词之间取并集（命中任一关键词即进入候选），评分阶段再区分强弱
         stmt = stmt.where(or_(*conds))
@@ -276,7 +278,7 @@ async def search(db: AsyncSession, *, keyword: str = "", host: str = "",
 
 async def get_item(db: AsyncSession, kb_id: int) -> KbItem:
     item = await db.get(KbItem, kb_id)
-    if item is None:
+    if item is None or item.status == "deleted":
         from app.core.exceptions import BizError
         raise BizError(f"知识条目 {kb_id} 不存在", code="not_found", http_status=404)
     return item
@@ -299,7 +301,7 @@ async def create_item(db: AsyncSession, payload: dict[str, Any],
         raise BizError("标题不能为空", code="invalid_param")
     item = KbItem(
         source_type=KB_SOURCE_MANUAL,
-        source_id=f"manual-{utcnow().strftime('%Y%m%d%H%M%S')}",
+        source_id=f"manual-{uuid4().hex}",
         title=title,
         symptom=(payload.get("symptom") or "").strip(),
         host=(payload.get("host") or "").strip(),
@@ -568,6 +570,8 @@ async def _upsert(db: AsyncSession, source_type: str, source_id: str, *,
             **defaults,
         ))
         return False
+    if item.status == "deleted":
+        return True
     # 内容有变化才更新，避免反复同步刷 updated_at
     changed = False
     for field, value in defaults.items():
@@ -634,7 +638,7 @@ async def match_for_alert(db: AsyncSession, alert: Alert,
 
     rows = (await db.execute(
         select(KbItem).where(
-            KbItem.status != KB_STATUS_ARCHIVED, or_(*conds)
+            KbItem.status.notin_([KB_STATUS_ARCHIVED, "deleted"]), or_(*conds)
         ).limit(SEARCH_CANDIDATE_LIMIT)
     )).scalars().all()
 

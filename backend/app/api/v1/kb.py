@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, PositiveInt
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -43,13 +43,15 @@ class KbSyncIn(BaseModel):
 
 @router.get("/stats", summary="知识库统计")
 async def kb_stats(db: AsyncSession = Depends(get_db)) -> dict:
-    total = (await db.execute(select(func.count(KbItem.id)))).scalar_one()
+    total = (await db.execute(select(func.count(KbItem.id)).where(KbItem.status != "deleted"))).scalar_one()
     by_status = dict((await db.execute(
         select(KbItem.status, func.count(KbItem.id))
+        .where(KbItem.status != "deleted")
         .group_by(KbItem.status)
     )).all())
     by_source = dict((await db.execute(
         select(KbItem.source_type, func.count(KbItem.id))
+        .where(KbItem.status != "deleted")
         .group_by(KbItem.source_type)
     )).all())
     return {"total": total, "by_status": by_status, "by_source": by_source}
@@ -96,6 +98,28 @@ async def sync_kb(payload: KbSyncIn, user: str = Depends(get_current_user),
             from app.core.exceptions import BizError
             raise BizError(f"未知知识来源: {s}", code="invalid_param")
     return await kb_service.sync_all(db, payload.sources, operator=user)
+
+
+class BatchDelete(BaseModel):
+    ids: list[PositiveInt] = Field(min_length=1, max_length=100)
+
+
+@router.post("/batch-delete", summary="批量软删除知识条目")
+async def batch_delete(body: BatchDelete, user: str = Depends(get_current_user),
+                       db: AsyncSession = Depends(get_db),
+                       _perm=Depends(require_permission("kb.edit"))):
+    from app.core.exceptions import BizError
+    ids = set(body.ids)
+    items = (await db.scalars(select(KbItem).where(
+        KbItem.id.in_(ids), KbItem.status != "deleted"
+    ).order_by(KbItem.id).with_for_update())).all()
+    if len(items) != len(ids):
+        raise BizError("部分知识已不存在，请刷新后重新选择", code="conflict", http_status=409)
+    for item in items:
+        item.status = "deleted"
+        item.updated_by = user
+    await db.commit()
+    return {"deleted": len(items)}
 
 
 @router.get("/{kb_id}", summary="知识条目详情（含版本历史）")

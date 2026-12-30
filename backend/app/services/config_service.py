@@ -101,6 +101,9 @@ def _merge_and_encrypt(existing: dict[str, Any], incoming: dict[str, Any]) -> di
 
 
 async def upsert_config(db: AsyncSession, payload) -> IntegrationConfig:
+    if payload.type == "notify_channel" and payload.provider == "feishu":
+        from app.integrations.notify.feishu import templates
+        templates(payload.settings or {})
     row = await get_config_by_provider(db, payload.type, payload.provider)
     if row is None:
         row = IntegrationConfig(

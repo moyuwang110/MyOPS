@@ -20,6 +20,7 @@
           <span class="stat-label">已归档</span>
         </div>
         <span style="flex:1"></span>
+        <el-button v-if="auth.has('kb.edit')" type="danger" plain :disabled="!selected.length || loading" :loading="deleting" @click="deleteSelected">批量删除（{{ selected.length }}）</el-button>
         <el-button :icon="Refresh" :loading="syncing" @click="doSync">同步知识来源</el-button>
         <el-button type="primary" :icon="Plus" @click="openCreate">手动录入</el-button>
       </div>
@@ -63,7 +64,8 @@
 
     <!-- 列表 -->
     <el-card shadow="never" style="margin-top: 14px" v-loading="loading">
-      <el-table :data="items" size="default" border>
+      <el-table :data="items" size="default" border @selection-change="rows => selected = rows">
+        <el-table-column v-if="auth.has('kb.edit')" type="selection" width="46" />
         <el-table-column label="标题" min-width="220" show-overflow-tooltip>
           <template #default="{ row }">
             <el-link type="primary" @click="openDetail(row)">{{ row.title }}</el-link>
@@ -231,6 +233,28 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
 import api from '../../utils/api'
 import { fmtTime } from '../../utils/format'
+
+import { useAuthStore } from '../../stores/auth'
+const auth = useAuthStore()
+const selected = ref([])
+const deleting = ref(false)
+async function deleteSelected() {
+  const ids = selected.value.map(row => row.id)
+  if (!ids.length || deleting.value) return
+  try {
+    await ElMessageBox.confirm(`确认删除选中的 ${ids.length} 条知识？删除后不再参与搜索和告警匹配，同步来源也不会恢复这些条目。`, '批量删除', {
+      type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消'
+    })
+  } catch { return }
+  deleting.value = true
+  try {
+    const { data } = await api.post('/kb/batch-delete', { ids })
+    ElMessage.success(`已删除 ${data.deleted} 条知识`)
+    selected.value = []
+    if (items.value.length === ids.length && query.page > 1) query.page--
+    await Promise.all([load(), loadStats()])
+  } finally { deleting.value = false }
+}
 
 const SOURCE_LABELS = {
   ai_report: 'AI 报告', review: '人工复盘', runbook: 'Runbook',

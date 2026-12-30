@@ -145,6 +145,15 @@ async def _run_with_session(db: AsyncSession, alert_id: int,
             "detail_text": alert.detail_text,
         }
         system_prompt = agent_obj.system_prompt if agent_obj else None
+        compact_notify = not agent_obj and "feishu" in (setting.auto_notify_channels or [])
+        if compact_notify:
+            from app.services.prompt_builder import SYSTEM_PROMPT
+            system_prompt = SYSTEM_PROMPT + (
+                "\n精简模式：仅保留最有依据的一个根因、至多两条证据，影响和预防各一句。"
+                "remediation 最多两条，每条不超过 60 字，明确对象、检查方法或处置前提。"
+                "证据不足时只给验证步骤，禁止猜测数值或直接建议重启、删除、扩容。"
+            )
+        output_budget = 2048 if compact_notify else 8192
         from app.services import process_evidence
         process_data = await process_evidence.collect(db, alert)
         prompt_metrics = {**metric_ctx, "process_evidence": process_evidence.evidence(process_data)}
@@ -152,7 +161,7 @@ async def _run_with_session(db: AsyncSession, alert_id: int,
                                            kb_matches=kb_matches,
                                            system_prompt=system_prompt)
 
-        llm_resp = await chain.chat(messages, json_mode=True, max_tokens=8192)
+        llm_resp = await chain.chat(messages, json_mode=True, max_tokens=output_budget)
         raw_content = llm_resp.content
         try:
             result = parse_structured_json(raw_content)
@@ -161,7 +170,7 @@ async def _run_with_session(db: AsyncSession, alert_id: int,
             logger.warning("结构化解析失败，发起修复重试: %s", parse_err)
             llm_resp = await chain.chat(
                 repair_messages(str(parse_err), raw_content, system_prompt=system_prompt),
-                json_mode=True, max_tokens=8192,
+                json_mode=True, max_tokens=output_budget,
             )
             result = parse_structured_json(llm_resp.content)
 

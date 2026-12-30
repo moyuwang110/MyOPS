@@ -95,17 +95,24 @@ async def test_feishu_card_structure(monkeypatch):
     assert payload["msg_type"] == "interactive"
     card = payload["card"]
     assert card["header"]["template"] == "red"
-    # header 含级别 + 状态 + 标题
-    assert "严重" in card["header"]["title"]["content"]
-    assert "告警" in card["header"]["title"]["content"]
-    md = card["elements"][0]["text"]["content"]
-    # 简化模板四字段
-    assert "**告警主机**" in md and "10.0.0.12" in md
-    assert "**告警时间**" in md
-    assert "**告警信息**" in md and "CPU utilization" in md
-    assert "**修复建议**" in md and "扩容" in md
-    assert any(a.get("url") == "http://itops/alerts/1"
-               for a in card["elements"][-1]["actions"])
+    assert card["header"]["title"]["content"] == "【10.0.0.12:出现故障】"
+    assert len(card["elements"]) == 1
+    text = card["elements"][0]["text"]["content"]
+    assert "告警信息：CPU utilization" in text and "详情：web01" in text
+    assert "时间：" in text and "扩容" in text and "http" not in text
+
+
+def test_feishu_templates():
+    from app.integrations.notify.feishu import render_card, templates
+    from app.core.exceptions import BizError
+    view = dict(VIEW, time="2026-12-30T01:15:00+00:00", remediation=["甲","甲","乙","丙"])
+    title, body = render_card(view, {"card_title":"{host} {status}", "card_body":"{time} {fix}"})
+    assert title == "web01 出现故障"
+    assert body == "2026-12-30 09:15:00 甲；乙"
+    title, body = render_card(dict(view, status="resolved", recovery_time=view["time"]), {})
+    assert "已恢复" in title and "甲" not in body
+    with pytest.raises(BizError):
+        templates({"card_body":"{secret}"})
 
 
 async def test_wecom_payload_and_error(monkeypatch):

@@ -5,10 +5,73 @@ import base64
 import hashlib
 import hmac
 import time
+import re
+from datetime import datetime, timedelta, timezone
 from urllib.parse import quote_plus
 
 from app.integrations.notify.base import NotifyChannel
-from app.integrations.notify.render import render_markdown, severity_color
+from app.integrations.notify.render import severity_color
+
+
+DEFAULT_TITLE = "【{ip}:{status}】"
+DEFAULT_BODY = "告警信息：{alert}\n时间：{time}\n详情：{detail}\n修复建议：{fix}"
+FIELDS = {"ip", "status", "alert", "time", "detail", "fix", "severity", "host"}
+
+
+def templates(conf):
+    from app.core.exceptions import BizError
+    values = []
+    for name, default, limit in (("card_title", DEFAULT_TITLE, 80), ("card_body", DEFAULT_BODY, 500)):
+        value = conf.get(name) or default
+        if not isinstance(value, str) or len(value) > limit or (name == "card_title" and "\n" in value):
+            raise BizError("飞书模板格式或长度不正确")
+        remaining = re.sub(r"\{(?:" + "|".join(FIELDS) + r")\}", "", value)
+        if "{" in remaining or "}" in remaining:
+            raise BizError("飞书模板包含不支持的变量，请检查花括号")
+        values.append(value.strip() or default)
+    return values
+
+
+def compact(value, limit):
+    text = " ".join(str(value or "").split())
+    return text if len(text) <= limit else text[:limit-1] + "…"
+
+
+def render_card(view, conf):
+    title, body = templates(conf)
+    restored = view.get("status") == "resolved"
+    when = view.get("recovery_time") if restored else view.get("time")
+    if when:
+        try:
+            dt = datetime.fromisoformat(str(when).replace("Z", "+00:00"))
+            if dt.tzinfo:
+                when = dt.astimezone(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            pass
+    alert = view.get("title") or "监控告警"
+    detail = (view.get("message") or "").removeprefix(alert).lstrip(" —")
+    fixes = []
+    for line in view.get("remediation") or []:
+        step = compact(line, 500)
+        if not step or step.startswith("排查方向："):
+            continue
+        if len(step) > 72:
+            step = re.split(r"[。！？；]", step, maxsplit=1)[0]
+        if 0 < len(step) <= 72 and step not in fixes:
+            fixes.append(step)
+        if len(fixes) == 2:
+            break
+    fix = "；".join(fixes) or "先核对触发指标与同期日志，确认原因后再处置。"
+    if restored:
+        fix = "确认指标持续正常，关注是否复发。"
+    fields = dict(ip=compact(view.get("host_ip") or view.get("host") or "未知主机", 64),
+                  host=compact(view.get("host"), 64), status="已恢复" if restored else "出现故障",
+                  alert=compact(alert, 100), time=compact(when or "时间未知", 32),
+                  detail=compact(detail or view.get("severity") or "暂无补充信息", 120),
+                  severity=compact(view.get("severity"), 16), fix=fix)
+    def fill(pattern):
+        return re.sub(r"\{(\w+)\}", lambda m: fields[m[1]], pattern)
+    return compact(fill(title), 120), fill(body)[:900]
 
 
 class FeishuChannel(NotifyChannel):
@@ -26,26 +89,14 @@ class FeishuChannel(NotifyChannel):
         sep = "&" if "?" in self.webhook_url else "?"
         return f"{self.webhook_url}{sep}timestamp={timestamp}&sign={sign}"
 
+    def __init__(self, conf: dict):
+        super().__init__(conf)
+        self.conf = conf
+
     def _card(self, view: dict) -> dict:
-        md = render_markdown(view, max_len=20000)
+        header_text, content = render_card(view, self.conf)
         color = severity_color(view.get("severity", ""))
-        status_label = "已恢复" if view.get("status") == "resolved" else "告警"
-        severity = view.get("severity") or ""
-        header_text = f"[{severity}·{status_label}] {view.get('title') or 'Zabbix 告警'}"
-        elements = [
-            {"tag": "div", "text": {"tag": "lark_md", "content": md}},
-        ]
-        if view.get("link"):
-            elements.append({"tag": "hr"})
-            elements.append({
-                "tag": "action",
-                "actions": [{
-                    "tag": "button",
-                    "text": {"tag": "plain_text", "content": "查看完整分析报告"},
-                    "url": view["link"],
-                    "type": "primary",
-                }],
-            })
+        elements = [{"tag": "div", "text": {"tag": "plain_text", "content": content}}]
         return {
             "msg_type": "interactive",
             "card": {
