@@ -50,6 +50,18 @@ def render_card(view, conf):
             pass
     alert = view.get("title") or "监控告警"
     detail = (view.get("message") or "").removeprefix(alert).lstrip(" —")
+    detail = compact(view.get("detail", detail), 120)
+    if detail in (alert, view.get("severity")):
+        detail = ""
+    if not detail:
+        lines = []
+        for line in body.splitlines():
+            if "{detail}" in line:
+                if not re.search(r"\{\w+\}", line.replace("{detail}", "")):
+                    continue
+                line = re.sub(r"(?:告警详情|详情)?\s*[:：]?\s*\{detail\}", "", line)
+            lines.append(line)
+        body = "\n".join(lines).strip() or "{alert}"
     fixes = []
     for line in view.get("remediation") or []:
         step = compact(line, 500)
@@ -67,7 +79,7 @@ def render_card(view, conf):
     fields = dict(ip=compact(view.get("host_ip") or view.get("host") or "未知主机", 64),
                   host=compact(view.get("host"), 64), status="已恢复" if restored else "出现故障",
                   alert=compact(alert, 100), time=compact(when or "时间未知", 32),
-                  detail=compact(detail or view.get("severity") or "暂无补充信息", 120),
+                  detail=detail,
                   severity=compact(view.get("severity"), 16), fix=fix)
     def fill(pattern):
         return re.sub(r"\{(\w+)\}", lambda m: fields[m[1]], pattern)

@@ -92,7 +92,9 @@ async def push_report(db: AsyncSession, report_id: int,
         try:
             channel = build_channel(row.provider, decrypt_settings(row))
             if row.provider == "feishu":
-                await channel.send_report({**view, "recovery_time": to_iso(alert.recovered_at)})
+                from app.services.feishu_detail import detail_for
+                detail = await detail_for(db, alert, report)
+                await channel.send_report({**view, "detail": detail, "recovery_time": to_iso(alert.recovered_at)})
             else:
                 await channel.send_report(view)
             record.success = True

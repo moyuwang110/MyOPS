@@ -196,3 +196,48 @@ def test_view_fallback_to_root_cause_when_no_remediation():
         result, "http://x/1",
     )
     assert any("排查方向" in s for s in view["remediation"])
+
+
+def test_no_severity_fallback():
+    from app.integrations.notify.feishu import render_card
+    view = dict(VIEW, detail="", severity="一般严重")
+    _, body = render_card(view, {})
+    assert "详情" not in body and "一般严重" not in body and "修复建议" in body
+    _, body = render_card(view, {"card_body":"等级：{severity}\n故障说明：{detail}\n{alert}"})
+    assert body == "等级：一般严重\n" + VIEW["title"]
+
+
+async def test_event_detail_priority(monkeypatch):
+    from types import SimpleNamespace
+    from app.services import feishu_detail as fd
+    alert = SimpleNamespace(source="zabbix", event_id="1", host_id="5", title="高内存", severity="一般严重", detail_text="原始描述")
+    report = SimpleNamespace(result={"evidence":[{"summary":"指标持续升高"}]})
+
+    class Client:
+        value = "90.5663"
+        opdata = "运行数据"
+
+        async def call(self, method, params):
+            if method == "event.get":
+                return [dict(eventid="1", objectid="2", clock="2000", name="高内存 (>90% for 5m)", opdata=self.opdata)]
+            if method == "trigger.get":
+                return [dict(items=[dict(hostid="5", itemid="6", key_="vm.memory.util", value_type="0", units="%", name="RAM")])]
+            assert params["time_till"] == 2000
+            return [{"value":self.value}] if self.value else []
+
+    client = Client()
+
+    async def get_client(db):
+        return client
+
+    monkeypatch.setattr(fd, "get_zabbix_client", get_client)
+    text = await fd.detail_for(None, alert, report)
+    assert "90.57%" in text and ">90%" in text and "5分钟" in text
+    client.value = ""
+    assert await fd.detail_for(None, alert, report) == "运行数据"
+    client.opdata = ""
+    assert await fd.detail_for(None, alert, report) == "分析摘要：指标持续升高"
+    report.result = {}
+    assert await fd.detail_for(None, alert, report) == "原始描述"
+    alert.detail_text = "一般严重"
+    assert not await fd.detail_for(None, alert, report)
