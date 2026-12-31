@@ -19,13 +19,15 @@
 <el-button v-if="d.close" link type="danger" @click="act(row,'close')">关闭</el-button></template>
 </template></el-table-column></el-table>
 <el-pagination layout="total,prev,pager,next" :page-size="30" :total="d.total" v-model:current-page="page" @current-change="load"/>
-<IntelPanel compact/>
+<IntelPanel v-if="auth.has('menu.intel')" compact/>
 <el-dialog v-model="visible" title="关联 APM · 最近一小时" width="min(850px,95vw)">
 <el-table :data="metrics.rows" :empty-text="metrics.reason||'暂无数据'"><el-table-column prop="name" label="服务"/><el-table-column prop="kind" label="类型"/><el-table-column prop="operation" label="操作"/><el-table-column prop="n" label="次数"/><el-table-column prop="errors" label="错误"/><el-table-column prop="p95" label="P95 (ms)"/></el-table>
 </el-dialog>
 </main>
 </template>
 <script setup>
+import { useAuthStore } from '../stores/auth'
+const auth = useAuthStore()
 import IntelPanel from '../components/IntelPanel.vue'
 import {ref,onMounted,onUnmounted} from 'vue'
 import {ElMessageBox,ElNotification} from 'element-plus'

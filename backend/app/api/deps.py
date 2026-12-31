@@ -78,6 +78,8 @@ async def get_current_user(
     limited = user.role != "super_admin" and await db.get(Scope, user.id) is not None
     request.state.limited = limited
     endpoint = request.scope.get("endpoint")
+    from app.services.menu_access import enforce
+    await enforce(db, user, limited, endpoint)
     if getattr(endpoint, "__module__", "") == "app.api.v1.ipam" and request.method != "GET":
         from app.services.rbac_service import has_permission
         if limited or not await has_permission(db, user, "asset.edit"):

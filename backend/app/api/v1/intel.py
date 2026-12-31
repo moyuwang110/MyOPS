@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import require_permission
+from app.api.deps import require_permission, get_current_user_obj
 from app.core.database import get_db
 from app.core.exceptions import BizError
 from app.core.timeutil import utcnow, to_iso
@@ -15,7 +15,7 @@ from app.models.asset import CIInstance, CIType
 from app.services import kev
 
 router=APIRouter(prefix='/intel',tags=['安全情报'])
-reader=Depends(require_permission('alert.view'))
+reader=Depends(get_current_user_obj)
 admin=Depends(require_permission('user.manage'))
 families={'SQL Server':['mssql','oa_mssql','feliks_mssql'],'Oracle':['oracle','oa_oracle','feilioracle'],
           'MySQL':['mysql','oa_mysql'],'Redis':['redis'],'Nginx':['nginx'],'MongoDB':['mongodb'],

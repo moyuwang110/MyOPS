@@ -73,6 +73,9 @@ async def me(request: Request, username: str = Depends(get_current_user),
     if user is None:
         raise BizError("用户不存在", code="not_found", http_status=404)
     from app.services import rbac_service
+    from app.services.menu_access import options
+    permissions = await rbac_service.permissions_of(db, user)
+    menus = await options(db, user, request.state.limited, permissions)
     return {
         "id": user.id,
         "limited": request.state.limited,
@@ -83,7 +86,7 @@ async def me(request: Request, username: str = Depends(get_current_user),
         "role": user.role,
         "role_name": await rbac_service.role_name(db, user.role),
         "auth_source": user.auth_source or "local",
-        "permissions": await rbac_service.permissions_of(db, user),
+        "permissions": permissions + ["menu." + i["key"] for i in menus if i["checked"]],
     }
 
 

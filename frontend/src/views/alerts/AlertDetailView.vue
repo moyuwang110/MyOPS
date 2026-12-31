@@ -40,8 +40,8 @@
                      @click="runAnalyze">
             {{ alert.analysis_status === 'pending' ? '立即分析' : '重新分析' }}
           </el-button>
-          <el-button v-if="auth.has('report.export')" :icon="Download" :disabled="!alert.report" @click="exportReport">导出报告</el-button>
-          <el-button v-if="auth.has('alert.notify')" type="success" :icon="Promotion" :disabled="!alert.report"
+          <el-button v-if="auth.has('menu.reports') && auth.has('report.export')" :icon="Download" :disabled="!alert.report" @click="exportReport">导出报告</el-button>
+          <el-button v-if="auth.has('menu.reports') && auth.has('alert.notify')" type="success" :icon="Promotion" :disabled="!alert.report"
                      @click="openNotify">推送通知</el-button>
         </div>
       </div>
@@ -399,7 +399,7 @@
               {{ scripts.source === 'llm' ? 'AI 生成' : '通用模板' }}
             </el-tag>
             <span style="flex:1"></span>
-            <el-button v-if="report" size="small" type="primary" :loading="scriptLoading"
+            <el-button v-if="report && auth.has('menu.reports') && auth.has('config.edit')" size="small" type="primary" :loading="scriptLoading"
                        @click="generateScript">{{ scripts ? '重新生成' : '生成脚本' }}</el-button>
           </div>
           <template v-if="scripts">

@@ -14,6 +14,7 @@ from typing import Literal
 from sqlalchemy import select, delete
 from app.models.asset import AssetGrant, CIType, CIChangeLog
 from app.models.auth import User
+from app.services.menu_access import MenuAccess
 from app.services.asset_audit import encode
 
 
@@ -164,3 +165,48 @@ async def save_asset_access(uid:int,payload:AssetAccessIn,db:AsyncSession=Depend
             operator=actor.username,field="资产授权",old_value=describe(old),new_value=describe(payload.grants)))
         await db.commit()
     return {"ok":True}
+
+
+class MenuAccessIn(BaseModel):
+    menus: list[str] = Field(max_length=50)
+
+
+async def menu_target(db, uid, lock=False):
+    from app.resource_access import Scope
+    from app.services.menu_access import options
+    target = await db.get(User, uid, with_for_update=lock)
+    if not target:
+        raise BizError('用户不存在', http_status=404)
+    if target.role == 'super_admin':
+        raise BizError('超级管理员拥有全部菜单权限', http_status=400)
+    limited = await db.get(Scope, uid) is not None
+    return target, await options(db, target, limited)
+
+
+@router.get('/{uid}/menu-access')
+async def read_menus(uid: int, db: AsyncSession = Depends(get_db),
+                     actor=Depends(require_permission('user.manage'))):
+    _, items = await menu_target(db, uid)
+    return {'items': items}
+
+
+@router.put('/{uid}/menu-access')
+async def save_menus(uid: int, payload: MenuAccessIn, db: AsyncSession = Depends(get_db),
+                     actor=Depends(require_permission('user.manage'))):
+    target, items = await menu_target(db, uid, True)
+    selected = set(payload.menus)
+    editable = {i['key'] for i in items if not i['reason']}
+    if selected - editable:
+        raise BizError('菜单无效或超出角色及资源权限，请刷新后重试', http_status=400)
+    record = await db.get(MenuAccess, uid)
+    values = dict(record.overrides) if record else {}
+    for key in editable:
+        values[key] = key in selected
+    if record:
+        record.overrides = values
+    else:
+        db.add(MenuAccess(user_id=uid, overrides=values))
+    await db.commit()
+    import logging
+    logging.getLogger(__name__).info('菜单授权 operator=%s user=%s menus=%s', actor.id, uid, sorted(selected))
+    return {'ok': True}

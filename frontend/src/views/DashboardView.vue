@@ -3,7 +3,7 @@
     <div class="ops-heading">
       <div><h2 class="page-title">运行总览</h2><span class="text-muted">待处理队列按严重程度优先，同级按发生时间倒序</span></div>
       <div class="ops-actions">
-        <el-button v-if="auth.has('log.view')" @click="router.push('/apm')">服务拓扑</el-button>
+        <el-button v-if="auth.has('menu.apm')" @click="router.push('/apm')">服务拓扑</el-button>
         <el-button type="primary" :loading="refreshing" @click="refresh">刷新</el-button>
       </div>
     </div>
@@ -45,7 +45,7 @@
         <template #empty><el-empty :description="loadError ? '告警加载失败，请刷新重试' : '暂无待处理告警'" :image-size="60" /></template>
       </el-table>
     </el-card>
-    <IntelPanel compact/>
+    <IntelPanel v-if="auth.has('menu.intel')" compact/>
 
     <el-card shadow="never" style="margin-top: 14px">
       <template #header>
@@ -199,7 +199,7 @@ const loadError = ref(false)
 const statCards = computed(() => [
   { label: '待处理 · 全部时段', value: summary.pending_total, icon: 'Bell', color: 'var(--el-color-danger)', bg: 'var(--el-color-danger-light-9)', to: '/alerts' },
   { label: '近 24 小时新增', value: summary.total_24h, icon: 'TrendCharts', color: 'var(--el-color-primary)', bg: 'var(--el-color-primary-light-9)' },
-  { label: '近 24 小时分析成功率', value: summary.analysis.success_rate == null ? '—' : summary.analysis.success_rate + '%', icon: 'CircleCheck', color: 'var(--el-color-success)', bg: 'var(--el-color-success-light-9)', to: auth.has('report.view') ? '/reports' : null },
+  { label: '近 24 小时分析成功率', value: summary.analysis.success_rate == null ? '—' : summary.analysis.success_rate + '%', icon: 'CircleCheck', color: 'var(--el-color-success)', bg: 'var(--el-color-success-light-9)', to: auth.has('menu.reports') ? '/reports' : null },
   { label: '已启用但测试失败', value: summary.integrations.filter(i => i.enabled && i.last_test_ok === false).length, icon: 'Connection', color: 'var(--el-color-warning)', bg: 'var(--el-color-warning-light-9)', to: auth.has('config.view') ? '/settings' : null },
 ])
 

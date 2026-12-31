@@ -3,16 +3,16 @@
     <div class="ops-heading">
       <div><h2 class="page-title">告警工作台</h2><span class="text-muted">按严重程度处理未恢复告警，进入详情查看关联拓扑</span></div>
       <div class="ops-actions">
-        <el-button v-if="auth.has('log.view')" @click="router.push('/apm')">服务拓扑</el-button>
+        <el-button v-if="auth.has('menu.apm')" @click="router.push('/apm')">服务拓扑</el-button>
         <el-button type="primary" :loading="refreshing" @click="refresh(true)">刷新</el-button>
       </div>
     </div>
     <StatStrip :items="statCards" />
-    <ServicePulse ref="pulse" v-if="auth.has('log.view')" />
+    <ServicePulse ref="pulse" v-if="auth.has('menu.apm')" />
 
     <el-row :gutter="14">
       <!-- 待处理告警 -->
-      <el-col :xs="24" :lg="auth.has('report.view')?15:24">
+      <el-col :xs="24" :lg="auth.has('menu.reports')?15:24">
         <el-card shadow="never">
           <template #header>
             <div class="card-header-flex">
@@ -56,7 +56,7 @@
       </el-col>
 
       <!-- 最近报告 -->
-      <el-col v-if="auth.has('report.view')" :xs="24" :lg="9">
+      <el-col v-if="auth.has('menu.reports')" :xs="24" :lg="9">
         <el-card shadow="never">
           <template #header>
             <div class="card-header-flex">
@@ -174,7 +174,7 @@ const statCards = computed(() => [
   {
     label: '分析报告', value: reportTotal.value,
     icon: 'Document', color: '#409eff', bg: 'rgba(64,158,255,.12)',
-    action: auth.has('report.view') ? () => router.push('/reports') : null,
+    action: auth.has('menu.reports') ? () => router.push('/reports') : null,
   },
   {
     label: '已启用集成', value: integrations.value.filter((i) => i.enabled).length,
@@ -227,7 +227,7 @@ const { analyze, acknowledge, acknowledgeBatch: wbAcknowledgeBatch } = useAlertA
 async function refresh(manual = false) {
   if (refreshing.value) return
   refreshing.value = true
-  try { await Promise.allSettled([manual && pulse.value?.load(), loadAlerts(), auth.has('report.view') && loadReports(), loadIntegrations()]) }
+  try { await Promise.allSettled([manual && pulse.value?.load(), loadAlerts(), auth.has('menu.reports') && loadReports(), loadIntegrations()]) }
   finally { refreshing.value = false }
 }
 onMounted(refresh)

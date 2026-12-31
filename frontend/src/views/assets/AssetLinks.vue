@@ -24,7 +24,7 @@ function status(ip){
   return props.asset.addresses?.filter(a=>a.ip===ip).map(a=>labels[a.status]||a.status).join(' / ')||'未登记'
 }
 onMounted(async()=>{
-  if(auth.limited || !auth.has('log.view') || !props.asset.ips?.length) return
+  if(auth.limited || !auth.has('menu.apm') || !props.asset.ips?.length) return
   try{ objects.value=(await api.get('/apm/objects')).data }
   catch{ failed.value=true }
 })

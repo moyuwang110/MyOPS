@@ -35,8 +35,9 @@
       <el-table-column label="最近登录" width="170">
         <template #default="{ row }">{{ formatTime(row.last_login_at) }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="265" fixed="right">
+      <el-table-column label="操作" width="330" fixed="right">
         <template #default="{ row }">
+          <el-button v-if="row.role !== 'super_admin'" link type="primary" @click="menuUser=row">菜单授权</el-button>
           <el-button v-if="row.role !== 'super_admin'" link type="primary" @click="accessUser=row">资产授权</el-button>
           <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
           <el-button v-if="row.auth_source !== 'ad'" link type="warning"
@@ -45,6 +46,7 @@
         </template>
       </el-table-column>
     </el-table>
+    <MenuAccess v-if="menuUser" :user="menuUser" @close="menuUser=null" />
     <AssetAccess v-if="accessUser" :user="accessUser" @close="accessUser=null" />
 
     <div class="pager">
@@ -105,6 +107,7 @@
 </template>
 
 <script setup>
+import MenuAccess from "./MenuAccess.vue"
 import AssetAccess from "./AssetAccess.vue"
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -113,6 +116,7 @@ import api from '../../utils/api'
 import { useAuthStore } from '../../stores/auth'
 
 const auth = useAuthStore()
+const menuUser = ref(null)
 const accessUser = ref(null)
 const users = ref([])
 const roles = ref([])

@@ -1,18 +1,18 @@
 const menus = [
   { title: '运维首页', icon: 'Odometer', path: '/dashboard', perm: 'alert.view' },
-  { title: '安全情报', icon: 'Lock', path: '/intel', perm: 'alert.view' },
+  { title: '安全情报', icon: 'Lock', path: '/intel', perm: 'menu.intel' },
   {
     title: '告警中心', icon: 'Bell',
     children: [
       { title: '告警管理', icon: 'List', path: '/alerts', perm: 'alert.view' },
-      { title: 'AI 分析报告', icon: 'Document', path: '/reports', perm: 'report.view' },
+      { title: 'AI 分析报告', icon: 'Document', path: '/reports', perm: 'menu.reports' },
     ],
   },
   {
     title: '监控中心', icon: 'Monitor',
     children: [
-      { title: '应用性能与服务拓扑', icon: 'Share', path: '/apm', perm: 'log.view' },
-      { title: '虚拟化监控', icon: 'Cpu', path: '/vms', perm: 'asset.view' },
+      { title: '应用性能与服务拓扑', icon: 'Share', path: '/apm', perm: 'menu.apm' },
+      { title: '虚拟化监控', icon: 'Cpu', path: '/vms', perm: 'menu.vms' },
     ],
   },
   {
@@ -32,7 +32,7 @@ const menus = [
     ],
   },
   { title: '运维知识库', icon: 'Collection', path: '/kb', perm: 'kb.view' },
-  { title: '报表中心', icon: 'DataAnalysis', path: '/report-output', perm: 'report.view' },
+  { title: '报表中心', icon: 'DataAnalysis', path: '/report-output', perm: 'menu.output' },
   {
     title: '系统管理', icon: 'Setting',
     children: [
