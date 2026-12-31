@@ -65,7 +65,7 @@ const sections = {
 
 const common = new Set(['/assets', '/assets/topology', '/assets/dcim', '/ipam', '/logs', '/logs/analysis', '/kb'])
 export function navigationFor(has, settingsTabs, limited = false, isAdmin = true) {
-  const allowed = item => common.has(item.path) || (has(item.perm) && (!limited || ['/resources','/intel'].includes(item.path)))
+  const allowed = item => common.has(item.path) || (has(item.perm) && (!limited || ['/resources','/intel','/apm','/reports','/vms','/report-output'].includes(item.path)))
   const entries = limited
     ? [{ title: '我的告警', icon: 'Bell', path: '/resources', perm: 'alert.view' }, ...menus]
     : menus
@@ -84,7 +84,7 @@ export function navigationFor(has, settingsTabs, limited = false, isAdmin = true
         }
         continue
       }
-      const tabs = sections[item.path]?.filter(tab => isAdmin || tab.path !== '/assets/types')
+      const tabs = limited && item.path === '/report-output' ? null : sections[item.path]?.filter(tab => isAdmin || tab.path !== '/assets/types')
       if (tabs) {
         for (const tab of tabs) {
           pages.set(tab.path, { parent: item.path, title: item.title, tabs })

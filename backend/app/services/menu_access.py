@@ -30,6 +30,10 @@ MODULES = {
 }
 
 
+def menu_key(key, limited):
+    return 'scoped.' + key if limited and key != 'intel' else key
+
+
 async def options(db, user, limited, permissions=None):
     if permissions is None:
         permissions = await rbac_service.permissions_of(db, user)
@@ -38,12 +42,11 @@ async def options(db, user, limited, permissions=None):
     result = []
     for key, (label, perm) in MENUS.items():
         reason = ''
-        if limited and key != 'intel':
-            reason = '受资源范围限制'
-        elif perm and perm not in permissions:
+        if perm and perm not in permissions:
             reason = '角色无此权限'
-        default = key != 'intel'
-        checked = user.role == 'super_admin' or (not reason and settings.get(key, default))
+        default = not limited and key != 'intel'
+        storage = menu_key(key, limited)
+        checked = user.role == 'super_admin' or (not reason and settings.get(storage, default))
         result.append(dict(key=key, label=label, checked=checked, reason=reason, default=default))
     return result
 

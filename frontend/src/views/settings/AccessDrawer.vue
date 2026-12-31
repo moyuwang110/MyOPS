@@ -15,7 +15,7 @@
       </div>
       <el-tabs v-model="tab">
         <el-tab-pane label="菜单权限" name="menu">
-          <p>始终保留资产中心、日志中心和运维知识库。{{limited?'我的告警仅展示授权主机。':'首页及告警操作沿用角色权限。'}}</p>
+          <p>始终保留资产中心、日志中心和运维知识库。{{limited?'监控、分析报告和报表仅展示授权主机。安全情报独立授权。':'首页及告警操作沿用角色权限。'}}</p>
           <section v-for="group in groups" :key="group.name">
             <el-checkbox :model-value="all(group)" :indeterminate="some(group)&&!all(group)"
               :disabled="!available(group).length" @change="v=>available(group).forEach(i=>i.checked=v)">
@@ -32,13 +32,13 @@
           <AssetAccess :types="types" :meta="meta" :grants="grants" :can-write="can('asset.edit')"/>
         </el-tab-pane>
         <el-tab-pane label="监控资源" name="resources">
-          <el-radio-group v-model="limited">
+          <el-radio-group v-model="limited" @change="switchMode">
             <el-radio-button :value="false">沿用角色全局范围</el-radio-button>
             <el-radio-button :value="true">限定主机范围</el-radio-button>
           </el-radio-group>
           <p v-if="!limited">使用角色原有可见范围。切换至限定模式后可按主机组、单台主机或全部服务器授权。</p>
           <template v-else>
-            <p>各范围取并集，留空将看不到任何主机告警。全局监控和报表菜单将暂停使用。</p>
+            <p>各范围取并集，留空将看不到任何主机告警。可在菜单权限中单独开启受限视图，仅显示授权主机。</p>
             <el-button @click="suggest">从 Zabbix 导入建议</el-button>
             <el-select v-if="suggestions.length" placeholder="选择动作填入草稿" :model-value="null" @change="i=>applyRules(suggestions[i].rules)">
               <el-option v-for="(s,i) in suggestions" :key="i" :value="i" :label="s.name"/>
@@ -50,7 +50,7 @@
               <el-form-item label="额外主机"><el-select multiple filterable clearable v-model="r.hosts" :disabled="!inventory"><el-option v-for="h in inventory?.hosts" :key="h.id" :label="h.name" :value="h.id"/></el-select></el-form-item>
               <el-checkbox v-model="r.ack" :disabled="!can('alert.acknowledge')">确认告警</el-checkbox>
               <el-checkbox v-model="r.close" :disabled="!can('alert.close')">关闭告警</el-checkbox>
-              <el-checkbox v-model="r.apm" :disabled="!can('log.view')">关联 APM 摘要</el-checkbox>
+              <el-checkbox v-model="r.apm" :disabled="!can('log.view')">我的告警内 APM 摘要</el-checkbox>
             </el-form>
           </template>
         </el-tab-pane>
@@ -96,7 +96,7 @@ const types=ref([]),meta=ref({}),grants=ref({}),inventory=ref(null)
 const candidates=ref([]),source=ref(),suggestions=ref([]),limited=ref(false),r=ref({})
 const levels=['未分类','信息','警告','一般严重','严重','灾难']
 const can=p=>data.value.permissions.includes(p)
-const reason=i=>i.reason||(limited.value&&i.key!=='intel'?'限定主机后暂停':'')
+const reason=i=>i.reason
 const selected=computed(()=>data.value.items.filter(i=>!reason(i)&&i.checked))
 const groups=computed(()=>['常用功能','告警中心','监控中心'].map(name=>({
   name,items:data.value.items.filter(i=>(i.label.includes(' · ')?i.label.split(' · ')[0]:'常用功能')===name)
@@ -116,7 +116,15 @@ function applyRules(x){
     ack:x?.ack??x?.handle??false,close:x?.close??x?.handle??false}
 }
 let initial
+function switchMode(){
+  const items=data.value.items
+  const alternate=data.value.alternate
+  alternate.find(i=>i.key==='intel').checked=items.find(i=>i.key==='intel').checked
+  data.value.items=alternate
+  data.value.alternate=items
+}
 function fill(d){
+  if(limited.value!==!!d.rules&&d!==data.value)switchMode()
   limited.value=!!d.rules
   applyRules(d.rules)
   grants.value=Object.fromEntries(Object.entries(d.grants).map(([id,v])=>[id,can('asset.edit')?v:'read']))

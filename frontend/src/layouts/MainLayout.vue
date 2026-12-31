@@ -66,7 +66,8 @@
             {{ tab.title }}
           </router-link>
         </nav>
-        <router-view />
+        <ScopedPage v-if="auth.limited && ['apm','reports','vms','report-output'].includes(route.name)" :key="route.name" :kind="route.name==='report-output'?'output':route.name"/>
+        <router-view v-else />
       </el-main>
     </el-container>
 
@@ -121,6 +122,7 @@ import { navigationFor, screen } from '../utils/navigation'
 import WidthGrip from '../components/WidthGrip.vue'
 import NavigationMenu from '../components/NavigationMenu.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import ScopedPage from '../views/ScopedPage.vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useAuthStore } from '../stores/auth'

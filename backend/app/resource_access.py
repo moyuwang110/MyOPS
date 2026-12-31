@@ -224,3 +224,57 @@ async def performance(hid:str,ctx=Depends(access),db=Depends(get_db)):
                     rows.append(dict(name=name+" → 本机",**record))
         await asyncio.to_thread(incoming)
     return dict(reason="" if rows else "近一小时无绑定服务或精确匹配目标 IP 的调用",rows=rows)
+
+
+@router.get('/pages/{key}')
+async def scoped_page(key: Literal['reports','output','apm','vms'], host: str = '',
+                      page: int = 1, ctx=Depends(access), db=Depends(get_db)):
+    from app.services.menu_access import options
+    from app.models.report import Report
+    rules, perms, hosts, user = ctx
+    items = await options(db, user, True, perms)
+    check(any(i['key'] == key and i['checked'] for i in items))
+    choices = [dict(id=h['id'], name=h['name']) for h in hosts]
+    if host:
+        hosts = [h for h in hosts if h['id'] == host]
+        check(hosts)
+    if not hosts:
+        return dict(hosts=[], rows=[], total=0)
+    if key == 'apm':
+        if not host:
+            return dict(hosts=choices, rows=[])
+        # This menu grants its own summary. The desk switch remains independent.
+        result = await performance(host, (rules.model_copy(update={'apm':True}), perms, hosts, user), db)
+        return dict(hosts=choices, **result)
+    if key == 'vms':
+        from app.services import vmware_service
+        from collections import Counter
+        client = await get_zabbix_client(db)
+        addresses = await client.get_hosts_ip_map([h['id'] for h in hosts])
+        ips = {addresses.get(h['id']) for h in hosts}
+        ips = {ip for ip in ips if ip and ip not in ('0.0.0.0','127.0.0.1','::1','::')}
+        if not ips:
+            return dict(hosts=choices, rows=[])
+        vc = await vmware_service.get_vcenter_client(db)
+        try:
+            machines = await vmware_service.list_vms_safe(vc)
+        finally:
+            await vc.disconnect()
+        counts = Counter(m.get('guest_ip') for m in machines)
+        rows = [{k:m.get(k) for k in ('name','guest_ip','power_state','guest_os')}
+                for m in machines if m.get('guest_ip') in ips and counts[m['guest_ip']] == 1]
+        return dict(hosts=choices, rows=rows)
+    cond = alert_filter(hosts)
+    if key == 'output':
+        query = select(Alert.host_id, Alert.severity, Alert.status, func.count()).where(*cond).group_by(
+            Alert.host_id, Alert.severity, Alert.status).order_by(func.count().desc())
+        names = {h['id']:h['name'] for h in hosts}
+        rows = [dict(name=names[hid], severity=level, status=status, count=n)
+                for hid,level,status,n in await db.execute(query)]
+        return dict(hosts=choices, rows=rows)
+    query = select(Alert, Report).join(Report, Report.alert_id == Alert.id).where(*cond)
+    total = await db.scalar(select(func.count()).select_from(query.subquery()))
+    rows = [dict(name=a.host, title=a.title, severity=a.severity, time=a.occurred_at,
+                 report=report.markdown or json.dumps(report.result, ensure_ascii=False))
+            for a,report in await db.execute(query.order_by(Alert.id.desc()).offset(max(page-1,0)*20).limit(20))]
+    return dict(hosts=choices, rows=rows, total=total)

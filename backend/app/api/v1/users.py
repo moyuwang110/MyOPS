@@ -16,7 +16,7 @@ from app.models.asset import AssetGrant, CIType, CIChangeLog
 from app.models.auth import User
 from app.resource_access import Rules, Scope, validate_scope
 from app.services.menu_access import options
-from app.services.menu_access import MenuAccess
+from app.services.menu_access import MenuAccess, menu_key
 from app.services.asset_audit import encode
 
 
@@ -221,8 +221,9 @@ async def apply_menus(uid, payload, db, actor):
         raise BizError('菜单无效或超出角色及资源权限，请刷新后重试', http_status=400)
     record = await db.get(MenuAccess, uid)
     values = dict(record.overrides) if record else {}
+    limited = await db.get(Scope, uid) is not None
     for key in editable:
-        values[key] = key in selected
+        values[menu_key(key, limited)] = key in selected
     if record:
         record.overrides = values
     else:
@@ -244,7 +245,8 @@ async def snapshot(db, target):
     grants = await db.scalars(select(AssetGrant).filter_by(user_id=target.id))
     data = dict(role=target.role, rules=scope.rules if scope else None,
                 grants={g.type_id:g.access for g in grants},
-                items=await options(db, target, False),
+                items=await options(db, target, scope is not None),
+                alternate=await options(db, target, scope is None),
                 permissions=await rbac_service.permissions_of(db, target))
     data['revision'] = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
     return data

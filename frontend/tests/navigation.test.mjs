@@ -34,8 +34,9 @@ test('scoped navigation keeps shared pages without exposing global alerts', () =
     for (const path of ['/assets','/assets/topology','/assets/dcim','/ipam','/logs','/logs/analysis','/kb']) assert.ok(paths.includes(path))
     assert.equal(paths.includes('/resources'), canAlert)
     assert.equal(paths.includes('/intel'), true)
+    for (const path of ['/apm','/reports','/vms','/report-output']) assert.ok(paths.includes(path))
     assert.equal(nav.showScreen, false)
-    assert.ok(!paths.some(p => ['/alerts','/dashboard','/users','/apm'].includes(p)))
+    assert.ok(!paths.some(p => ['/alerts','/dashboard','/users','/report-output/runtime'].includes(p)))
   }
 })
 
