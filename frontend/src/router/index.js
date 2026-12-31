@@ -15,6 +15,7 @@ const routes = [
     children: [
       { path: 'resources', name: 'resources', component: () => import('../views/ResourceDesk.vue'), meta: { title: '我的告警', perm: 'alert.view' } },
       { path: 'dashboard', name: 'dashboard', component: () => import('../views/DashboardView.vue'), meta: { title: '运维首页', icon: 'Odometer' } },
+      { path: 'intel', name: 'intel', component: () => import('../views/IntelView.vue'), meta: { title: '安全情报', icon: 'Lock', perm: 'alert.view' } },
       { path: 'workbench', name: 'workbench', component: () => import('../views/WorkbenchView.vue'), meta: { title: '告警工作台', icon: 'Platform' } },
       {
         path: 'alerts',

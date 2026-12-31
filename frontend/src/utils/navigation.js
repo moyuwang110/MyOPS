@@ -1,5 +1,6 @@
 const menus = [
   { title: '运维首页', icon: 'Odometer', path: '/dashboard', perm: 'alert.view' },
+  { title: '安全情报', icon: 'Lock', path: '/intel', perm: 'alert.view' },
   {
     title: '告警中心', icon: 'Bell',
     children: [
@@ -64,7 +65,7 @@ const sections = {
 
 const common = new Set(['/assets', '/assets/topology', '/assets/dcim', '/ipam', '/logs', '/logs/analysis', '/kb'])
 export function navigationFor(has, settingsTabs, limited = false, isAdmin = true) {
-  const allowed = item => common.has(item.path) || (has(item.perm) && (!limited || item.path === '/resources'))
+  const allowed = item => common.has(item.path) || (has(item.perm) && (!limited || ['/resources','/intel'].includes(item.path)))
   const entries = limited
     ? [{ title: '我的告警', icon: 'Bell', path: '/resources', perm: 'alert.view' }, ...menus]
     : menus

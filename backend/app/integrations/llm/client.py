@@ -77,6 +77,7 @@ class LLMClient:
         if meta is None:
             raise IntegrationError("llm", f"不支持的大模型供应商: {provider}")
         self.provider = provider
+        self.disable_thinking = False
         self.meta = meta
         self.base_url = (conf.get("base_url") or meta["default_base_url"]).rstrip("/")
         self.api_key = conf.get("api_key", "")
@@ -107,6 +108,8 @@ class LLMClient:
             "messages": messages,
             "temperature": self.temperature,
         }
+        if self.disable_thinking and self.provider == "deepseek":
+            body["thinking"] = {"type":"disabled"}
         if max_tokens:
             body["max_tokens"] = max_tokens
         if json_mode and self.meta["json_mode"] == "response_format":

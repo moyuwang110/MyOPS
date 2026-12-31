@@ -45,6 +45,7 @@
         <template #empty><el-empty :description="loadError ? '告警加载失败，请刷新重试' : '暂无待处理告警'" :image-size="60" /></template>
       </el-table>
     </el-card>
+    <IntelPanel compact/>
 
     <el-card shadow="never" style="margin-top: 14px">
       <template #header>
@@ -151,6 +152,7 @@
 </template>
 
 <script setup>
+import IntelPanel from '../components/IntelPanel.vue'
 import StatStrip from '../components/StatStrip.vue'
 import {useAuthStore} from '../stores/auth'
 const auth=useAuthStore()

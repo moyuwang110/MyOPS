@@ -9,6 +9,7 @@ from app.api.v1 import (
     configs,
     dashboard,
     health,
+    intel,
     host_runtime,
     ipam,
     kb,
@@ -43,3 +44,4 @@ api_router.include_router(vmware.router)
 api_router.include_router(assets.router)
 api_router.include_router(ipam.router)
 api_router.include_router(network_tools.router)
+api_router.include_router(intel.router)

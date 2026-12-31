@@ -131,15 +131,17 @@ async def lifespan(app: FastAPI):  # noqa: ANN201
     except Exception:  # noqa: BLE001
         logger.exception("启动回收 processing 告警失败")
     # 启动后立即同步一次 Zabbix 告警，再进入定时循环
+    from app.services import kev
+    kev_task = asyncio.create_task(kev.loop())
     sync_task = asyncio.create_task(_alert_sync_loop())
     ipam_task = asyncio.create_task(_ipam_daily_scan_loop())
     asset_task = asyncio.create_task(_asset_sync_loop())
     logger.info("MYOPS 后端启动完成", extra={"db": settings.database_url.split(":", 1)[0]})
     yield
     # 关闭共享 httpx 客户端，释放连接资源
-    for task in (sync_task, ipam_task, asset_task):
+    for task in (sync_task, ipam_task, asset_task, kev_task):
         task.cancel()
-    for task in (sync_task, ipam_task, asset_task):
+    for task in (sync_task, ipam_task, asset_task, kev_task):
         try:
             await task
         except asyncio.CancelledError:

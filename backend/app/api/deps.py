@@ -87,7 +87,7 @@ async def get_current_user(
         from app.resource_access import desk, handle, performance
         module = getattr(endpoint, "__module__", "")
         # Shared modules retain their own per-operation role checks.
-        shared = module in {"app.api.v1.assets", "app.api.v1.logs", "app.api.v1.kb"}
+        shared = module in {"app.api.v1.assets", "app.api.v1.intel", "app.api.v1.logs", "app.api.v1.kb"}
         shared |= module in {"app.api.v1.ipam", "app.api.v1.dcim"} and request.method == "GET"
         if not shared and endpoint not in {me, logout, change_password, update_profile, desk, handle, performance}:
             raise BizError("当前账号仅可访问授权工作台", code="resource_limited", http_status=403)
