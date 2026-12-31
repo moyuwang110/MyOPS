@@ -5,20 +5,46 @@ import csv
 import io
 import json
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from openpyxl import Workbook, load_workbook
 from openpyxl.utils import get_column_letter
 from pydantic import BaseModel, Field
+from sqlalchemy import event, select
+from sqlalchemy.exc import IntegrityError
+from app.models.asset import CIRelationType, MonitorBinding
+from app.services import relation_rules
+from app.models.asset import CIModelGroup, CIModelMembership, CIType
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, require_permission
 from app.core.database import get_db
 from app.services import asset_service, asset_sync_service
 
-router = APIRouter(prefix="/assets", tags=["assets"], dependencies=[Depends(get_current_user)])
+from app.api.v1 import dcim
+from app.services import asset_access
+from app.services.asset_audit import audit_flush
+
+
+async def audit_request(request: Request, db: AsyncSession = Depends(get_db),
+                        user: str = Depends(get_current_user)):
+    await asset_access.guard(request,db)
+    if request.method in ("GET", "HEAD"):
+        yield
+        return
+    session = db.sync_session
+    session.info["cmdb_actor"] = user
+    event.listen(session, "after_flush", audit_flush)
+    try:
+        yield
+    finally:
+        event.remove(session, "after_flush", audit_flush)
+        session.info.pop("cmdb_actor", None)
+
+
+router = APIRouter(prefix="/assets", tags=["assets"], dependencies=[Depends(audit_request)])
 
 
 # ---------- 入参模型 ----------
@@ -44,6 +70,9 @@ class TypeUpdateIn(BaseModel):
 
 
 class AttributeIn(BaseModel):
+    group_name: str = Field(default="", max_length=64)
+    unique_group: str = Field(default="", max_length=64)
+    sort_order: int | None = None
     name: str
     alias: str = ""
     data_type: str = "string"
@@ -56,6 +85,8 @@ class AttributeIn(BaseModel):
 
 
 class AttributeUpdateIn(BaseModel):
+    group_name: str = Field(default="", max_length=64)
+    unique_group: str = Field(default="", max_length=64)
     alias: str | None = None
     data_type: str | None = None
     owner: str | None = None
@@ -90,6 +121,10 @@ class InstanceUpdateIn(BaseModel):
     environment: str | None = None
 
 
+class SelectedAssets(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=200)
+
+
 class BulkUpdateIn(BaseModel):
     ids: list[int]
     status: str | None = None
@@ -110,8 +145,20 @@ class RelationIn(BaseModel):
 
 
 @router.get("/types", summary="CI 类型列表")
-async def list_types(db: AsyncSession = Depends(get_db)) -> list[dict]:
-    return await asset_service.list_types(db)
+async def list_types(db: AsyncSession = Depends(get_db), include_attributes: bool = False) -> list[dict]:
+    from app.models.asset import CIAttribute
+    rows = await asset_service.list_types(db)
+    for row in rows:
+        row["access"] = db.info.get("asset_access", {}).get(row["id"],"write")
+    if include_attributes:
+        grouped = {row["id"]: [] for row in rows}
+        for attr in await db.scalars(select(CIAttribute).order_by(
+                CIAttribute.group_name, CIAttribute.sort_order, CIAttribute.id)):
+            if attr.type_id in grouped:
+                grouped[attr.type_id].append(asset_service._attr_row(attr))
+        for row in rows:
+            row["attributes"] = grouped[row["id"]]
+    return rows
 
 
 @router.post("/types", summary="新建自定义 CI 类型")
@@ -194,6 +241,7 @@ async def list_instances(
 async def create_instance(payload: InstanceIn, db: AsyncSession = Depends(get_db),
                           user: str = Depends(get_current_user),
                           _perm=Depends(require_permission("asset.edit"))) -> dict:
+    await asset_access.check_code(db,payload.type_code)
     return await asset_service.create_instance(db, payload.model_dump(), operator=user)
 
 
@@ -233,11 +281,20 @@ async def restore_instance(ci_id: int, db: AsyncSession = Depends(get_db),
     return await asset_service.restore_instance(db, ci_id, operator=user)
 
 
+@router.post("/instances/bulk-delete", summary="批量软删除资产")
+async def bulk_delete(payload: SelectedAssets, db: AsyncSession = Depends(get_db),
+                      user: str = Depends(get_current_user),
+                      _perm=Depends(require_permission("asset.edit"))):
+    await asset_access.check_ids(db,payload.ids)
+    return await asset_service.bulk_delete(db, payload.ids, user)
+
+
 @router.post("/instances/bulk", summary="批量修改 CI 实例")
 async def bulk_update(payload: BulkUpdateIn, db: AsyncSession = Depends(get_db),
                       user: str = Depends(get_current_user),
                       _perm=Depends(require_permission("asset.edit"))) -> dict:
     data = payload.model_dump(exclude={"ids"})
+    await asset_access.check_ids(db,payload.ids)
     return await asset_service.bulk_update(db, payload.ids, data, operator=user)
 
 
@@ -364,6 +421,10 @@ async def export_instances(type_code: str = "", format: str = "csv",
     )
 
 
+class ExcelRow(dict):
+    source_line: str
+
+
 def _excel_rows(body: bytes) -> list[dict]:
     """解析 Excel（可含多个 Sheet）返回行字典列表。"""
     try:
@@ -379,7 +440,7 @@ def _excel_rows(body: bytes) -> list[dict]:
                 continue
             # Sheet 名作为「类型」列，导入时按类型分流
             sheet_name = (ws.title or "").strip()
-            for values in iterator:
+            for line_no, values in enumerate(iterator, 2):
                 row = {
                     (str(h).strip() if h is not None else ""):
                         ("" if v is None else v)
@@ -387,7 +448,9 @@ def _excel_rows(body: bytes) -> list[dict]:
                 }
                 if sheet_name:
                     row.setdefault("类型", sheet_name)
-                rows.append(row)
+                entry = ExcelRow(row)
+                entry.source_line = f"{line_no}（工作表 {sheet_name}）" if sheet_name else str(line_no)
+                rows.append(entry)
     except HTTPException:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -420,6 +483,7 @@ async def import_instances(request: Request, type_code: str = Query(...),
             ]
         except csv.Error as exc:
             raise HTTPException(status_code=400, detail=f"无法解析 CSV 文件：{exc}") from exc
+    await asset_access.check_import(db,type_code,rows)
     return await asset_service.import_instances(db, type_code, rows, operator=user)
 
 
@@ -435,6 +499,7 @@ async def instance_relations(ci_id: int, db: AsyncSession = Depends(get_db)) -> 
 async def create_relation(payload: RelationIn, db: AsyncSession = Depends(get_db),
                           user: str = Depends(get_current_user),
                           _perm=Depends(require_permission("asset.edit"))) -> dict:
+    await asset_access.check_ids(db,[payload.src_id,payload.dst_id])
     return await asset_service.create_relation(db, payload.model_dump(), operator=user)
 
 
@@ -452,9 +517,10 @@ async def adopt_relation(rel_id: int, db: AsyncSession = Depends(get_db),
 
 
 @router.get("/graph", summary="关系拓扑图")
-async def graph(root_id: int = Query(ge=1), depth: int = Query(default=1, ge=1, le=2),
+async def graph(root_id: int = Query(ge=1), depth: int = Query(default=1, ge=1, le=5),
+                direction: Literal["both", "out", "in"] = "both",
                 db: AsyncSession = Depends(get_db)) -> dict:
-    return await asset_service.graph(db, root_id, depth=depth)
+    return await asset_service.graph(db, root_id, depth=depth, direction=direction)
 
 
 # ---------- 同步、统计、变更 ----------
@@ -479,6 +545,7 @@ async def subnet_assets(db: AsyncSession = Depends(get_db)) -> dict:
 
 @router.get("/changes", summary="全局变更记录")
 async def changes(
+    category: str = "",
     ci_id: int | None = None,
     action: str = "",
     operator: str = "",
@@ -488,6 +555,141 @@ async def changes(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     return await asset_service.list_changes(
-        db, ci_id=ci_id, action=action, operator=operator,
+        db, ci_id=ci_id, action=action, operator=operator, category=category,
         keyword=keyword, page=page, page_size=page_size,
     )
+
+
+class GroupInput(BaseModel):
+    name: str = Field(min_length=1, max_length=64, pattern=r"\S")
+    position: int = Field(default=0, ge=0, le=999999)
+
+
+class MembershipInput(BaseModel):
+    group_id: int | None
+
+
+@router.get("/model-groups")
+async def model_groups(db: AsyncSession = Depends(get_db)):
+    groups = await db.scalars(select(CIModelGroup).order_by(CIModelGroup.position, CIModelGroup.id))
+    members = await db.scalars(select(CIModelMembership))
+    return {"groups": list(groups), "membership": {m.type_id: m.group_id for m in members}}
+
+
+async def commit_group(db, message):
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(409, message) from exc
+
+
+@router.post("/model-groups", dependencies=[Depends(require_permission("asset.edit"))])
+async def add_group(payload: GroupInput, db: AsyncSession = Depends(get_db)):
+    group = CIModelGroup(name=payload.name.strip(), position=payload.position)
+    db.add(group)
+    await commit_group(db, "分组名称重复")
+    return {"id": group.id}
+
+
+@router.put("/model-groups/{gid}", dependencies=[Depends(require_permission("asset.edit"))])
+async def edit_group(gid: int, payload: GroupInput, db: AsyncSession = Depends(get_db)):
+    group = await db.get(CIModelGroup, gid, with_for_update=True)
+    if not group:
+        raise HTTPException(404, "分组不存在")
+    group.name, group.position = payload.name.strip(), payload.position
+    await commit_group(db, "分组名称重复")
+    return {"id": gid}
+
+
+@router.delete("/model-groups/{gid}", dependencies=[Depends(require_permission("asset.edit"))])
+async def delete_group(gid: int, db: AsyncSession = Depends(get_db)):
+    group = await db.get(CIModelGroup, gid, with_for_update=True)
+    if not group:
+        raise HTTPException(404, "分组不存在")
+    if await db.scalar(select(CIModelMembership.type_id).filter_by(group_id=gid).limit(1)):
+        raise HTTPException(409, "请先移出组内模型")
+    await db.delete(group)
+    await commit_group(db, "请先移出组内模型")
+    return {"ok": True}
+
+
+@router.put("/types/{type_id}/group", dependencies=[Depends(require_permission("asset.edit"))])
+async def move_model(type_id: int, payload: MembershipInput, db: AsyncSession = Depends(get_db)):
+    if not await db.get(CIType, type_id, with_for_update=True):
+        raise HTTPException(404, "模型不存在")
+    member = await db.get(CIModelMembership, type_id)
+    if payload.group_id is not None:
+        if not await db.get(CIModelGroup, payload.group_id, with_for_update=True):
+            raise HTTPException(404, "分组不存在")
+        if not member:
+            member = CIModelMembership(type_id=type_id)
+            db.add(member)
+        member.group_id = payload.group_id
+    elif member:
+        await db.delete(member)
+    await commit_group(db, "模型或分组已变化，请刷新")
+    return {"ok": True}
+
+
+class RelationDefinition(BaseModel):
+    code: str = Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")
+    name: str = Field(max_length=64, pattern=r"\S")
+    src_type: int
+    dst_type: int
+    cardinality: Literal["1:1", "1:N", "N:1", "N:N"]
+
+
+@router.get("/relation-types")
+async def relation_types(db: AsyncSession = Depends(get_db)):
+    return list(await db.scalars(select(CIRelationType).order_by(CIRelationType.code)))
+
+
+@router.post("/relation-types", dependencies=[Depends(require_permission("asset.edit"))])
+async def add_relation_type(payload: RelationDefinition, db: AsyncSession = Depends(get_db)):
+    return await relation_rules.configure(db, payload.code, payload.model_dump(), create=True)
+
+
+@router.put("/relation-types/{code}", dependencies=[Depends(require_permission("asset.edit"))])
+async def edit_relation_type(code: str, payload: RelationDefinition, db: AsyncSession = Depends(get_db)):
+    if payload.code != code:
+        raise HTTPException(400, "不可修改关系编码")
+    return await relation_rules.configure(db, code, payload.model_dump())
+
+
+@router.delete("/relation-types/{code}", dependencies=[Depends(require_permission("asset.edit"))])
+async def delete_relation_type(code: str, db: AsyncSession = Depends(get_db)):
+    return await relation_rules.configure(db, code)
+router.include_router(dcim.router)
+
+
+@router.get("/monitor-bindings", dependencies=[Depends(require_permission("asset.edit"))])
+async def monitor_bindings(request: Request, db: AsyncSession = Depends(get_db)):
+    if getattr(request.state,"limited",False):
+        raise HTTPException(403,"当前账号不可管理监控映射")
+    from app.services import model_mapping as m
+    rows = await db.scalars(select(MonitorBinding).order_by(MonitorBinding.ci_id.is_not(None),MonitorBinding.name))
+    choices = [{"id":ci.id,"name":ci.name,"model":t.name,"role":m.role(t.code),
+                "ip":", ".join(sorted(m.ips(t.code,ci.attributes)))} for ci,t in await m.hosts(db)]
+    return {"items":list(rows),"hosts":choices}
+
+
+class BindInput(BaseModel):
+    ci_id: int | None
+
+
+@router.put("/monitor-bindings/{bid}", dependencies=[Depends(require_permission("asset.edit"))])
+async def bind_monitor(request: Request, bid: int, payload: BindInput, db: AsyncSession = Depends(get_db)):
+    if getattr(request.state,"limited",False):
+        raise HTTPException(403,"当前账号不可管理监控映射")
+    from app.services import model_mapping as m
+    item = await db.get(MonitorBinding,bid,with_for_update=True)
+    if not item:
+        raise HTTPException(404,"监控对象不存在")
+    if payload.ci_id is not None and not any(ci.id==payload.ci_id for ci,t in await m.hosts(db,item.source)):
+        raise HTTPException(400,"目标不属于可用的主机模型")
+    item.ci_id=payload.ci_id
+    item.confirmed=payload.ci_id is not None
+    item.reason="人工确认" if item.confirmed else "已解除，待重新匹配"
+    await db.commit()
+    return {"ok":True}

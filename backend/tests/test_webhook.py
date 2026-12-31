@@ -110,3 +110,15 @@ async def test_response_fast(client, auth_headers):
     elapsed = time.perf_counter() - start
     assert r.status_code == 200
     assert elapsed < 0.5
+
+
+def test_sync_boundary(monkeypatch):
+    from datetime import datetime
+    from app.core.config import settings
+    from app.services.alert_service import _parse_time, is_sync_severity
+    monkeypatch.setattr(settings,"alert_sync_from_epoch",1798603200)
+    noon = datetime(2026,12,30,4)
+    assert _parse_time({"clock":1798603200000}) == noon
+    assert _parse_time({"event_date":"2026.12.30","event_time":"12:00:00"}) == noon
+    assert _parse_time({"datetime":"2026-12-30 11:59:59"}) < noon
+    assert [i for i in range(6) if is_sync_severity(str(i))] == [3,4,5]

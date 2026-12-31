@@ -58,6 +58,7 @@ def _problem_to_row(p: dict[str, Any]) -> dict[str, Any]:
 
 @router.get("", summary="告警列表（本地同步数据）")
 async def list_alerts(
+    host_ip: str = "",
     host: str | None = Query(default=None, description="主机名关键字"),
     severities: list[int] | None = Query(default=None, description="按告警级别 0-5 筛选，可多选"),
     status: str = Query(default="problem", description="告警状态：problem/resolved"),
@@ -72,7 +73,7 @@ async def list_alerts(
         if not sev_labels:
             sev_labels = None
     result = await alert_service.list_alerts(
-        db, status=status, severities=sev_labels, keyword=host,
+        db, status=status, severities=sev_labels, keyword=host, host_ip=host_ip,
         sort_by=sort, page=page, page_size=page_size,
     )
     return result

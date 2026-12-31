@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
+from app.core.config import settings
 from typing import Any
 
 from sqlalchemy import select
@@ -32,13 +33,19 @@ def _first(data: dict[str, Any], *keys: str, default: Any = "") -> Any:
     return default
 
 
+def webhook_time(dt: datetime) -> datetime:
+    if dt.tzinfo is None and settings.alert_sync_from_epoch:
+        return dt - timedelta(hours=8)
+    return to_naive_utc(dt)
+
+
 def _parse_time(data: dict[str, Any]) -> datetime | None:
     # 统一约定：返回 naive UTC（与数据库列类型一致，避免 PG asyncpg 报错）。
     # 1) 秒级时间戳
     for key in ("clock", "timestamp", "ts", "time", "event_time"):
         val = data.get(key)
         if isinstance(val, (int, float)) and val > 0:
-            return utc_from_ts(int(val))
+            return utc_from_ts(int(val / 1000 if val >= 10**12 else val))
         if isinstance(val, str) and val.isdigit() and len(val) >= 10:
             return utc_from_ts(int(val[:10]))
     # 2) 显式 ISO（含时区）
@@ -51,7 +58,7 @@ def _parse_time(data: dict[str, Any]) -> datetime | None:
                     raw = val.split("+")[0].strip() if "%z" not in fmt else val
                     dt = datetime.strptime(raw, fmt)
                     # aware datetime → 转 UTC 再去 tzinfo；naive 原样返回
-                    return to_naive_utc(dt)
+                    return webhook_time(dt)
                 except ValueError:
                     continue
     # 3) Zabbix 宏拼接 EVENT.DATE(YYYY.MM.DD) + EVENT.TIME(HH:MM:SS)
@@ -60,9 +67,9 @@ def _parse_time(data: dict[str, Any]) -> datetime | None:
     if isinstance(date_part, str) and isinstance(time_part, str):
         for sep in (".", "-", "/"):
             try:
-                return datetime.strptime(
+                return webhook_time(datetime.strptime(
                     f"{date_part.strip()} {time_part.strip()}", f"%Y{sep}%m{sep}%d %H:%M:%S"
-                )
+                ))
             except ValueError:
                 continue
     return None
@@ -198,6 +205,7 @@ async def find_alert(db: AsyncSession, key: str) -> Alert | None:
 
 
 async def list_alerts(db: AsyncSession, *, status: str | None = None,
+                      host_ip: str = "",
                       analysis_status: str | None = None,
                       severities: list[str] | None = None,
                       keyword: str | None = None,
@@ -207,6 +215,8 @@ async def list_alerts(db: AsyncSession, *, status: str | None = None,
     from sqlalchemy import case, func, or_
 
     conditions = []
+    if host_ip:
+        conditions.append(Alert.host_ip == host_ip)
     if status:
         conditions.append(Alert.status == status)
     if analysis_status:
@@ -319,6 +329,12 @@ async def ingest_alert(db: AsyncSession, parsed: dict[str, Any],
     noise_result: 由 alert_noise_service.evaluate_noise_reduction 产出的降噪决策。
                   若为 None 则不应用降噪。
     """
+    if settings.alert_sync_from_epoch and (
+        not is_sync_severity(parsed["severity"]) or not parsed.get("occurred_at")
+        or parsed["occurred_at"] < utc_from_ts(settings.alert_sync_from_epoch)
+    ):
+        from app.core.exceptions import BizError
+        raise BizError("告警不在同步范围内", code="outside_sync_window")
     existing = await get_alert_by_event(db, parsed["event_id"])
     if existing is not None:
         was_problem = existing.status == ALERT_PROBLEM

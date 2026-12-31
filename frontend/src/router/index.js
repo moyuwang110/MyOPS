@@ -59,6 +59,7 @@ const routes = [
       { path: 'vms', name: 'vms', component: () => import('../views/virtualization/VMsView.vue'), meta: { title: '虚拟化监控', icon: 'Cpu' } },
       { path: 'assets', name: 'assets', component: () => import('../views/assets/AssetListView.vue'), meta: { title: '资产台账', icon: 'Coin' } },
       { path: 'assets/types', name: 'assets-types', component: () => import('../views/assets/AssetTypeView.vue'), meta: { title: '类型与属性', icon: 'Grid' } },
+      { path: 'assets/dcim', name: 'dcim', component: () => import('../views/assets/DcimView.vue'), meta: { title: '机柜管理', icon: 'Grid' } },
       { path: 'assets/topology', name: 'assets-topology', component: () => import('../views/assets/AssetTopologyView.vue'), meta: { title: '资产拓扑', icon: 'Share' } },
       { path: 'assets/changes', name: 'assets-changes', component: () => import('../views/assets/AssetChangeView.vue'), meta: { title: '变更记录', icon: 'Tickets' } },
       { path: 'cmdb', redirect: '/assets' },
@@ -127,8 +128,9 @@ router.beforeEach(async (to) => {
     }
   }
   // 页面级权限拦截（例如普通用户直接输入 /users）
+  if (to.name === 'assets-types' && !auth.isAdmin) return '/assets'
   if (auth.limited) {
-    const paths = navigationFor(p => auth.has(p), [], true).shortcuts
+    const paths = navigationFor(p => auth.has(p), [], true, auth.isAdmin).shortcuts
     if (!paths.some(item => item.path === to.path)) return { path: paths[0].path }
   } else if (to.name === 'resources' || (to.name === 'dashboard' && !auth.has('alert.view'))) {
     return { path: auth.has('alert.view') ? '/dashboard' : '/assets' }

@@ -11,10 +11,14 @@ import ipaddress
 import logging
 from typing import Any
 
+from app.services import model_mapping as mapping
 from sqlalchemy import String, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.services import relation_rules, asset_audit
+from app.models.asset import CIRelationType, RackDevice
+from app.services.attribute_rules import AttributeRules, clean_definition
 from app.core.exceptions import BizError
 from app.core.network import parse_ipv4_network
 from app.core.timeutil import to_iso, utcnow
@@ -255,6 +259,9 @@ def _type_row(t: CIType, instance_count: int = 0) -> dict[str, Any]:
         "sort_order": t.sort_order,
         "remark": t.remark,
         "instance_count": instance_count,
+        "role": mapping.role(t.code),
+        "origin": mapping.SOURCE.get(t.code[3:]) if t.code.startswith("ve_") else None,
+        "ip_field": mapping.IP_FIELDS.get(t.code),
     }
 
 
@@ -267,6 +274,7 @@ def _attr_row(a: CIAttribute) -> dict[str, Any]:
         "data_type": a.data_type,
         "owner": a.owner,
         "required": bool(a.required),
+        "group_name": a.group_name, "unique_group": a.unique_group,
         "unique_flag": bool(a.unique_flag),
         "enum_options": a.enum_options or [],
         "searchable": bool(a.searchable),
@@ -385,6 +393,8 @@ async def ensure_builtin_types(db: AsyncSession, include_retired: bool = False) 
 
     include_retired=True 时同时播种已下线类型，仅供测试与历史兼容使用。
     """
+    if await mapping.active(db):
+        return
     existing = (await db.execute(select(CIType))).scalars().all()
     by_code = {t.code: t for t in existing}
     created = False
@@ -433,7 +443,7 @@ async def ensure_builtin_types(db: AsyncSession, include_retired: bool = False) 
         by_name = {a.name: a for a in attrs}
         for name, rule in rules.items():
             attr = by_name.get(name)
-            if attr is None:
+            if attr is None or attr.configured:
                 continue
             if "required" in rule and bool(attr.required) != bool(rule["required"]):
                 attr.required = bool(rule["required"])
@@ -480,6 +490,8 @@ async def create_type(db: AsyncSession, payload: dict[str, Any],
     code = (payload.get("code") or "").strip()
     if not code:
         raise BizError("类型编码不能为空", code="invalid_param")
+    if code.lower() in mapping.LEGACY | RETIRED_TYPE_CODES and await mapping.active(db):
+        raise BizError("旧模型编码已退役")
     if await get_type_by_code(db, code) is not None:
         raise BizError(f"类型编码 {code} 已存在", code="duplicate", http_status=409)
     t = CIType(
@@ -525,7 +537,11 @@ async def delete_type(db: AsyncSession, type_id: int) -> None:
     )).scalar_one()
     if count:
         raise BizError(f"该类型下仍有 {count} 个实例，无法删除", code="has_instances")
-    await db.execute(delete(CIAttribute).where(CIAttribute.type_id == type_id))
+    if await db.scalar(select(CIRelationType.code).where(or_(
+        CIRelationType.src_type == type_id, CIRelationType.dst_type == type_id)).limit(1)):
+        raise BizError("请先解除模型的关系定义")
+    for attr in await db.scalars(select(CIAttribute).filter_by(type_id=type_id)):
+        await db.delete(attr)
     await db.delete(t)
     await db.commit()
 
@@ -534,7 +550,7 @@ async def list_attributes(db: AsyncSession, type_id: int) -> list[dict[str, Any]
     rows = (await db.execute(
         select(CIAttribute)
         .where(CIAttribute.type_id == type_id)
-        .order_by(CIAttribute.sort_order, CIAttribute.id)
+        .order_by(CIAttribute.group_name, CIAttribute.sort_order, CIAttribute.id)
     )).scalars().all()
     return [_attr_row(a) for a in rows]
 
@@ -565,9 +581,10 @@ async def create_attribute(db: AsyncSession, type_id: int,
             CIAttribute.name.notin_(_builtin_attr_names(t.code)),
         )
     )).scalar_one()
-    if custom_count >= MAX_CUSTOM_ATTRS_PER_TYPE:
+    limit = MAX_CUSTOM_ATTRS_PER_TYPE if t.is_builtin else 256
+    if custom_count >= limit:
         raise BizError(
-            f"每个类型最多允许 {MAX_CUSTOM_ATTRS_PER_TYPE} 个人工属性", code="too_many_attrs")
+            f"每个类型最多允许 {limit} 个人工属性", code="too_many_attrs")
     order = max((a.sort_order for a in (await db.execute(
         select(CIAttribute).where(CIAttribute.type_id == type_id)
     )).scalars().all()), default=0)
@@ -582,8 +599,9 @@ async def create_attribute(db: AsyncSession, type_id: int,
         enum_options=payload.get("enum_options") or [],
         searchable=bool(payload.get("searchable", False)),
         show_in_list=bool(payload.get("show_in_list", False)),
-        sort_order=order + 1,
+        sort_order=order + 1 if payload.get("sort_order") is None else payload["sort_order"],
     )
+    clean_definition(attr, payload)
     db.add(attr)
     await db.commit()
     return _attr_row(attr)
@@ -604,6 +622,8 @@ async def update_attribute(db: AsyncSession, attr_id: int,
         attr.enum_options = payload["enum_options"]
     if payload.get("sort_order") is not None:
         attr.sort_order = int(payload["sort_order"])
+    clean_definition(attr, payload)
+    attr.configured = True
     await db.commit()
     return _attr_row(attr)
 
@@ -626,21 +646,13 @@ async def _labels_for(db: AsyncSession, type_id: int) -> dict[str, str]:
     return {a.name: (a.alias or a.name) for a in rows}
 
 
-async def _validate_required(db: AsyncSession, type_id: int, attrs: dict[str, Any],
-                             touched: set[str] | None = None) -> None:
-    """校验人工维护的必填属性（发现字段由同步负责，不在此强制）。
-
-    touched 非空时只校验本次提交涉及的字段，避免存量缺失数据被整体锁死。
-    """
+async def _validate_attributes(db, type_id, attrs, identity=None, touched=None):
+    await db.get(CIType, type_id, with_for_update=True)
     defs = await get_attribute_map(db, type_id)
-    missing = [
-        (d["alias"] or name) for name, d in defs.items()
-        if d.get("required") and d.get("owner") != CI_OWNER_DISCOVERED
-        and (touched is None or name in touched)
-        and str(attrs.get(name) if attrs.get(name) is not None else "").strip() == ""
-    ]
-    if missing:
-        raise BizError(f"必填字段未填写：{'、'.join(missing[:8])}", code="invalid_param")
+    rows = []
+    if any(d["unique_flag"] or d["unique_group"] for d in defs.values()):
+        rows = (await db.scalars(select(CIInstance).where(CIInstance.type_id == type_id))).all()
+    AttributeRules(defs, rows).validate(attrs, identity, touched)
 
 
 async def _type_maps(db: AsyncSession) -> tuple[dict[int, CIType], dict[int, str]]:
@@ -722,15 +734,12 @@ async def list_instances(
         items.append(_instance_row(
             ci, t.code if t else "", t.name if t else "", label_cache[ci.type_id]))
     # 服务器/虚拟机补充防火墙开放端口（按内网 IP 关联公网端口映射）
-    if any(it["type_code"] in (CI_TYPE_SERVER, CI_TYPE_VM) for it in items):
+    if any(mapping.role(it["type_code"]) in ("server","vm") for it in items):
         ports = await _port_map_by_private_ip(db)
         for it in items:
-            if it["type_code"] == CI_TYPE_SERVER:
-                ip = str((it.get("attributes") or {}).get("primary_ip") or "").strip()
-                it["open_ports"] = ports.get(ip, [])
-            elif it["type_code"] == CI_TYPE_VM:
-                ip = str((it.get("attributes") or {}).get("guest_ip") or "").strip()
-                it["open_ports"] = ports.get(ip, [])
+            if mapping.role(it["type_code"]) in ("server","vm"):
+                it["open_ports"] = [p for ip in sorted(mapping.ips(it["type_code"],it["attributes"]))
+                                    for p in ports.get(ip,[])]
     return {"total": total, "page": page, "page_size": page_size, "items": items}
 
 
@@ -762,11 +771,8 @@ def _sort_column(sort_by: str):
 
 async def _port_map_by_private_ip(db: AsyncSession) -> dict[str, list[dict[str, Any]]]:
     """公网端口映射按内网 IP 归组，供虚拟机展示开放端口。"""
-    t = await get_type_by_code(db, "port_mapping")
-    if t is None:
-        return {}
-    rows = (await db.execute(select(CIInstance).where(
-        CIInstance.type_id == t.id, CIInstance.is_deleted.is_(False)))).scalars().all()
+    rows = await db.scalars(select(CIInstance).join(CIType,CIType.id==CIInstance.type_id).where(
+        CIType.code.in_(mapping.PORTS | {"port_mapping"}), CIInstance.is_deleted.is_(False)))
     out: dict[str, list[dict[str, Any]]] = {}
     for ci in rows:
         attrs = ci.attributes or {}
@@ -807,6 +813,14 @@ async def get_instance(db: AsyncSession, ci_id: int) -> CIInstance:
     return ci
 
 
+def asset_ips(ci):
+    result = mapping.addresses(ci.identity_key)
+    for key,value in (ci.attributes or {}).items():
+        if key.lower().endswith(("ip","ips","addr","address")):
+            result.update(mapping.addresses(value))
+    return sorted(result)
+
+
 async def get_instance_detail(db: AsyncSession, ci_id: int) -> dict[str, Any]:
     ci = await get_instance(db, ci_id)
     type_map, _ = await _type_maps(db)
@@ -818,13 +832,21 @@ async def get_instance_detail(db: AsyncSession, ci_id: int) -> dict[str, Any]:
         .order_by(CIChangeLog.created_at.desc(), CIChangeLog.id.desc()).limit(20)
     )).scalars().all()
     row = _instance_row(ci, t.code if t else "", t.name if t else "", labels)
+    from app.models.ipam import IPAddress
+    from app.models.asset import Rack
+    row["ips"] = asset_ips(ci)
+    row["addresses"] = [dict(ip=a.ip,status=a.status,subnet_id=a.subnet_id) for a in
+        await db.scalars(select(IPAddress).where(IPAddress.ip.in_(row["ips"])))]
+    device = await db.get(RackDevice,ci.id)
+    if device:
+        rack = await db.get(Rack,device.rack_id)
+        if rack:
+            row["rack"] = dict(id=rack.id,name=rack.name,start=device.start_u,height=device.height)
     row["relations"] = relations
     row["changes"] = [_log_row(l) for l in logs]
-    if t is not None and t.code in (CI_TYPE_SERVER, CI_TYPE_VM):
-        field = "primary_ip" if t.code == CI_TYPE_SERVER else "guest_ip"
-        ip = str((ci.attributes or {}).get(field) or "").strip()
-        ports = await _port_map_by_private_ip(db) if ip else {}
-        row["open_ports"] = ports.get(ip, [])
+    if t and mapping.role(t.code) in ("server","vm"):
+        ports = await _port_map_by_private_ip(db)
+        row["open_ports"] = [p for ip in sorted(mapping.ips(t.code,ci.attributes)) for p in ports.get(ip,[])]
     return row
 
 
@@ -832,11 +854,16 @@ async def _write_log(db: AsyncSession, ci: CIInstance, type_code: str,
                      action: str, operator: str, field: str = "",
                      old_value: Any = "", new_value: Any = "",
                      detail: str = "") -> None:
+    if not field and action in (CI_ACTION_DELETE, CI_ACTION_RESTORE):
+        field = "is_deleted"
+        old_value, new_value = action == CI_ACTION_RESTORE, action == CI_ACTION_DELETE
+    elif not field and action == CI_ACTION_CREATE:
+        field, new_value = "资产", asset_audit.snapshot(ci)
     db.add(CIChangeLog(
         ci_id=ci.id, ci_name=ci.name, ci_type=type_code, action=action,
         field=field,
-        old_value="" if old_value is None else str(old_value),
-        new_value="" if new_value is None else str(new_value),
+        old_value=asset_audit.encode(field, old_value),
+        new_value=asset_audit.encode(field, new_value),
         operator=operator, detail=detail,
     ))
 
@@ -866,7 +893,7 @@ async def create_instance(db: AsyncSession, payload: dict[str, Any],
         identity_key = str(attrs.get(t.identity_attr) or name).strip()
     if not identity_key:
         raise BizError("缺少身份标识（identity_key）", code="invalid_param")
-    await _validate_required(db, t.id, attrs)
+    await _validate_attributes(db, t.id, attrs)
     dup = (await db.execute(
         select(CIInstance.id).where(
             CIInstance.type_id == t.id, CIInstance.identity_key == identity_key)
@@ -926,7 +953,8 @@ async def update_instance(db: AsyncSession, ci_id: int, payload: dict[str, Any],
                              "status", ci.status, new_status)
             ci.status = new_status
             changed = True
-    if payload.get("tags") is not None:
+    if payload.get("tags") is not None and ci.tags != payload["tags"]:
+        await _write_log(db, ci, type_code, CI_ACTION_UPDATE, operator, "tags", ci.tags, payload["tags"])
         ci.tags = payload["tags"]
         changed = True
     if payload.get("attributes") is not None:
@@ -946,7 +974,7 @@ async def update_instance(db: AsyncSession, ci_id: int, payload: dict[str, Any],
             elif key not in new_attrs:
                 new_attrs[key] = val
         # 只校验本次提交涉及的字段：存量数据缺失的必填项不阻塞其它字段的修改
-        await _validate_required(db, ci.type_id, new_attrs, touched)
+        await _validate_attributes(db, ci.type_id, new_attrs, ci.identity_key, touched)
         ci.attributes = new_attrs
         changed = True
     if changed:
@@ -956,6 +984,9 @@ async def update_instance(db: AsyncSession, ci_id: int, payload: dict[str, Any],
 
 
 async def delete_instance(db: AsyncSession, ci_id: int, operator: str = "system") -> None:
+    await db.get(CIInstance, ci_id, with_for_update=True)
+    if await db.get(RackDevice, ci_id):
+        raise BizError("请先从机柜下架该设备")
     ci = await get_instance(db, ci_id)
     type_map, _ = await _type_maps(db)
     t = type_map.get(ci.type_id)
@@ -971,6 +1002,7 @@ async def restore_instance(db: AsyncSession, ci_id: int, operator: str = "system
         raise BizError(f"资产 {ci_id} 不存在", code="not_found", http_status=404)
     type_map, _ = await _type_maps(db)
     t = type_map.get(ci.type_id)
+    await _validate_attributes(db, ci.type_id, ci.attributes or {}, ci.identity_key)
     ci.is_deleted = False
     await _write_log(db, ci, t.code if t else "", CI_ACTION_RESTORE, operator,
                      detail=f"恢复资产 {ci.name}")
@@ -979,14 +1011,33 @@ async def restore_instance(db: AsyncSession, ci_id: int, operator: str = "system
     return _instance_row(ci, t.code if t else "", t.name if t else "", labels)
 
 
+async def bulk_delete(db: AsyncSession, ids: list[int], operator: str):
+    ids = sorted(set(ids))
+    rows = (await db.scalars(select(CIInstance).where(
+        CIInstance.id.in_(ids), CIInstance.is_deleted.is_(False)
+    ).order_by(CIInstance.id).with_for_update())).all()
+    if await db.scalar(select(RackDevice.ci_id).where(RackDevice.ci_id.in_(ids)).limit(1)):
+        raise BizError("所选资产包含在架设备，请先下架")
+    if len(rows) != len(ids):
+        raise BizError("部分资产不存在或已删除，请刷新后重试", http_status=409)
+    _, codes = await _type_maps(db)
+    for ci in rows:
+        await _write_log(db, ci, codes.get(ci.type_id, ""), CI_ACTION_DELETE, operator,
+                         detail=f"批量删除资产 {ci.name}")
+        ci.is_deleted = True
+    await db.commit()
+    return {"deleted": len(rows)}
+
+
 async def bulk_update(db: AsyncSession, ci_ids: list[int], payload: dict[str, Any],
                       operator: str = "system") -> dict[str, Any]:
     updated = 0
-    for ci_id in ci_ids:
+    for ci_id in dict.fromkeys(ci_ids):
         try:
             await update_instance(db, ci_id, payload, operator)
             updated += 1
         except BizError:
+            await db.rollback()
             continue
     return {"ok": True, "updated": updated}
 
@@ -1026,6 +1077,10 @@ def _coerce_cell(value: Any, data_type: str) -> Any:
             return int(num) if num.is_integer() else num
         except (TypeError, ValueError):
             return ""
+    if data_type == "bool":
+        raw = str(value).strip().lower()
+        if raw in ("是", "true", "1", "否", "false", "0"):
+            return raw in ("是", "true", "1")
     if isinstance(value, bool):
         return "是" if value else "否"
     return str(value).strip()
@@ -1053,6 +1108,7 @@ async def import_instances(db: AsyncSession, type_code: str, rows: list[dict[str
     by_name = {row["name"]: row["code"] for row in type_rows}
     grouped: dict[str, list[tuple[int, dict[str, Any]]]] = {}
     for index, raw in enumerate(rows, start=2):
+        index = getattr(raw, "source_line", index)
         row = {(str(k).strip() if k is not None else ""): v for k, v in raw.items()}
         target = t.code
         label = str(row.get("类型") or "").strip()
@@ -1081,6 +1137,7 @@ async def _import_one_type(db: AsyncSession, t: CIType,
                             items: list[tuple[int, dict[str, Any]]],
                             operator: str) -> dict[str, Any]:
     """导入单一类型的行。"""
+    await db.get(CIType, t.id, with_for_update=True)
     attr_defs = await get_attribute_map(db, t.id)
     label_map: dict[str, str] = {}
     for name, defn in attr_defs.items():
@@ -1094,6 +1151,7 @@ async def _import_one_type(db: AsyncSession, t: CIType,
     existing_rows = (await db.execute(
         select(CIInstance).where(CIInstance.type_id == t.id)
     )).scalars().all()
+    rules = AttributeRules(attr_defs, existing_rows)
     by_identity = {ci.identity_key: ci for ci in existing_rows}
 
     created = updated = skipped = 0
@@ -1134,6 +1192,17 @@ async def _import_one_type(db: AsyncSession, t: CIType,
                     # 发现字段只能由同步写入，导入不覆盖
                     continue
                 merged[key] = val
+        else:
+            merged = attrs
+        try:
+            rules.validate(merged, identity)
+        except BizError as exc:
+            skipped += 1
+            errors.append(f"第 {index} 行：{exc.message}")
+            continue
+        rules.record(identity, merged)
+        if ci is not None:
+            before = asset_audit.snapshot(ci)
             ci.attributes = merged
             if name:
                 ci.name = name
@@ -1152,18 +1221,10 @@ async def _import_one_type(db: AsyncSession, t: CIType,
             # 保留原来源，仅记录同步来源为文件，避免来源统计失真
             ci.sync_source = "file"
             await _write_log(db, ci, t.code, CI_ACTION_IMPORT, operator,
+                             "资产", before, asset_audit.snapshot(ci),
                              detail=f"文件导入更新：{ci.name}")
             updated += 1
         else:
-            missing = [
-                (attr_defs[key]["alias"] or key) for key, name_def in attr_defs.items()
-                if name_def.get("required") and name_def.get("owner") != CI_OWNER_DISCOVERED
-                and str(attrs.get(key) or "").strip() == ""
-            ]
-            if missing:
-                skipped += 1
-                errors.append(f"第 {index} 行必填字段未填写：{'、'.join(missing[:8])}")
-                continue
             ci = CIInstance(
                 type_id=t.id,
                 name=name or identity,
@@ -1180,6 +1241,7 @@ async def _import_one_type(db: AsyncSession, t: CIType,
             db.add(ci)
             await db.flush()
             await _write_log(db, ci, t.code, CI_ACTION_IMPORT, operator,
+                             "资产", "", asset_audit.snapshot(ci),
                              detail=f"文件导入新建：{ci.name}")
             by_identity[identity] = ci
             created += 1
@@ -1225,7 +1287,7 @@ async def lookup_assets(db: AsyncSession, ip: str = "", hostname: str = "",
     label_cache: dict[int, dict[str, str]] = {}
     for ci in rows:
         attrs = ci.attributes or {}
-        score, match_type = _match_score(ci, attrs, ip, hostname)
+        score, match_type = (100,"ip") if ip and ip in asset_ips(ci) else _match_score(ci, attrs, ip, hostname)
         if score <= 0:
             continue
         if ci.type_id not in label_cache:
@@ -1283,8 +1345,9 @@ async def create_relation(db: AsyncSession, payload: dict[str, Any],
         raise BizError("不能与自身建立关系", code="invalid_param")
     if not rel_type:
         raise BizError("关系类型不能为空", code="invalid_param")
-    await get_instance(db, src_id)
-    await get_instance(db, dst_id)
+    src = await get_instance(db, src_id)
+    dst = await get_instance(db, dst_id)
+    await relation_rules.validate(db, rel_type, src, dst)
     exists = (await db.execute(
         select(CIRelation.id).where(
             CIRelation.src_id == src_id, CIRelation.dst_id == dst_id,
@@ -1325,34 +1388,34 @@ async def adopt_relation(db: AsyncSession, rel_id: int) -> dict[str, Any]:
 
 
 async def graph(db: AsyncSession, root_id: int, depth: int = 1,
-                max_nodes: int = 200) -> dict[str, Any]:
-    """关系图：从根节点展开，最多 depth 层（最大 2），超出上限截断。"""
-    depth = max(1, min(2, int(depth or 1)))
-    visited: set[int] = {root_id}
-    frontier = {root_id}
-    edges: dict[int, CIRelation] = {}
-    for _ in range(depth):
-        if not frontier or len(visited) >= max_nodes:
+                max_nodes: int = 200, direction: str = "both") -> dict[str, Any]:
+    await get_instance(db, root_id)
+    visited = frontier = {root_id}
+    edges = {}
+    truncated = False
+    live = select(CIInstance.id).where(CIInstance.is_deleted.is_(False))
+    for _ in range(max(1, min(depth, 5))):
+        if not frontier:
             break
-        rows = (await db.execute(
-            select(CIRelation).where(
-                or_(CIRelation.src_id.in_(frontier), CIRelation.dst_id.in_(frontier)))
-        )).scalars().all()
-        next_frontier: set[int] = set()
-        for r in rows:
-            edges[r.id] = r
-            for nid in (r.src_id, r.dst_id):
-                if nid not in visited and len(visited) < max_nodes:
-                    visited.add(nid)
-                    next_frontier.add(nid)
-        frontier = next_frontier
+        outgoing = CIRelation.src_id.in_(frontier)
+        incoming = CIRelation.dst_id.in_(frontier)
+        match = {"out": outgoing, "in": incoming, "both": or_(outgoing, incoming)}[direction]
+        rows = await db.scalars(select(CIRelation).where(
+            match, CIRelation.src_id.in_(live), CIRelation.dst_id.in_(live)
+        ).order_by(CIRelation.id))
+        pending = set()
+        for row in rows:
+            new = {row.src_id, row.dst_id} - visited
+            if len(visited) + len(new) > max_nodes:
+                truncated = True
+                continue
+            visited = visited | new
+            pending.update(new)
+            edges[row.id] = row
+        frontier = pending
     nodes = await _node_map(db, list(visited))
-    rel_items = [_relation_row(r, nodes) for r in edges.values()]
-    return {
-        "nodes": list(nodes.values()),
-        "edges": rel_items,
-        "truncated": len(visited) >= max_nodes,
-    }
+    return {"nodes": list(nodes.values()), "truncated": truncated,
+            "edges": [_relation_row(r, nodes) for r in edges.values()]}
 
 
 # ---------- 与 IPAM 网段的关联 ----------
@@ -1460,8 +1523,13 @@ async def list_changes(
     keyword: str = "",
     page: int = 1,
     page_size: int = 50,
+    category: str = "",
 ) -> dict[str, Any]:
     conds = []
+    if category == "资产":
+        conds.append(CIChangeLog.ci_type.notin_([*asset_audit.KINDS.values(), "资产授权"]))
+    elif category:
+        conds.append(CIChangeLog.ci_type == category)
     if ci_id:
         conds.append(CIChangeLog.ci_id == ci_id)
     if action:

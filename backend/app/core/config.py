@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 720
     fernet_key: str = "pR5JQWEyc02scbP_TNs52W89eKVdY3KPUQOptDzwlnY="
+    alert_sync_from_epoch: int = 0
     zabbix_webhook_token: str = ""
 
     # 生产安全：置 true 时，若仍在使用内置默认密钥/口令则拒绝启动

@@ -211,7 +211,7 @@
               <template #default="{ row }">{{ fmtTime(row.created_at) }}</template>
             </el-table-column>
             <el-table-column prop="ip" label="IP 地址" width="130">
-              <template #default="{ row }"><span class="mono">{{ row.ip }}</span></template>
+              <template #default="{ row }"><router-link :to="{path:'/assets',query:{ip:row.ip}}">{{ row.ip }}</router-link></template>
             </el-table-column>
             <el-table-column label="动作" width="110">
               <template #default="{ row }">

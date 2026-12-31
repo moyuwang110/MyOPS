@@ -35,8 +35,9 @@
       <el-table-column label="最近登录" width="170">
         <template #default="{ row }">{{ formatTime(row.last_login_at) }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="180" fixed="right">
+      <el-table-column label="操作" width="265" fixed="right">
         <template #default="{ row }">
+          <el-button v-if="row.role !== 'super_admin'" link type="primary" @click="accessUser=row">资产授权</el-button>
           <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
           <el-button v-if="row.auth_source !== 'ad'" link type="warning"
                      @click="openResetPassword(row)">重置密码</el-button>
@@ -44,6 +45,7 @@
         </template>
       </el-table-column>
     </el-table>
+    <AssetAccess v-if="accessUser" :user="accessUser" @close="accessUser=null" />
 
     <div class="pager">
       <el-pagination v-model:current-page="page" :page-size="pageSize" :total="total"
@@ -103,6 +105,7 @@
 </template>
 
 <script setup>
+import AssetAccess from "./AssetAccess.vue"
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Search } from '@element-plus/icons-vue'
@@ -110,6 +113,7 @@ import api from '../../utils/api'
 import { useAuthStore } from '../../stores/auth'
 
 const auth = useAuthStore()
+const accessUser = ref(null)
 const users = ref([])
 const roles = ref([])
 const labelMap = ref({})

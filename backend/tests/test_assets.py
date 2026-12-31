@@ -735,3 +735,94 @@ async def test_export_escapes_formula_injection(client, auth_headers, db_session
                             headers=auth_headers)
     text = resp.content.decode("utf-8-sig")
     assert "'=cmd()" in text
+
+
+async def test_resource_actions(db_session):
+    rows = [await asset_service.create_instance(db_session, dict(
+        type_code="server", name=name, business_system="Outline", tags=["prod"]
+    )) for name in ("m04a", "m04b")]
+    ids = [r["id"] for r in rows]
+    result = await asset_service.bulk_update(db_session, ids, {"owner": "ops"})
+    assert result["updated"] == 2
+    found = await asset_service.list_instances(db_session, owner="ops", tag="prod", business_system="Outline")
+    assert found["total"] == 2
+    with pytest.raises(BizError):
+        await asset_service.bulk_delete(db_session, [ids[0], 999999], "test")
+    assert (await asset_service.get_instance(db_session, ids[0])).owner == "ops"
+    assert await asset_service.bulk_delete(db_session, ids + ids, "test") == {"deleted": 2}
+    for i in ids:
+        with pytest.raises(BizError):
+            await asset_service.get_instance(db_session, i)
+        await asset_service.restore_instance(db_session, i)
+
+
+async def test_excel_sheet_error_lines(db_session):
+    from io import BytesIO
+    from openpyxl import Workbook
+    from app.api.v1.assets import _excel_rows
+    book = Workbook()
+    book.create_sheet("明细")
+    for sheet in book:
+        sheet.append(["名称"])
+        sheet.append([" "])
+    stream = BytesIO()
+    book.save(stream)
+    result = await asset_service.import_instances(db_session, "server", _excel_rows(stream.getvalue()))
+    assert result["skipped"] == 2
+    assert "明细" in result["errors"][1] and "2" in result["errors"][1]
+
+
+@pytest.mark.parametrize("mode", ["1:1", "1:N", "N:1", "N:N"])
+async def test_custom_cardinality(db_session, mode):
+    from app.services.relation_rules import configure
+    db = db_session
+    types = {t["code"]:t["id"] for t in await asset_service.list_types(db)}
+    rule = dict(name="承载", src_type=types["server"], dst_type=types["vm"], cardinality=mode)
+    await configure(db, "hosts", rule, create=True)
+    a,b,c,d = [(await asset_service.create_instance(db, dict(name=str(i), type_code=t)))["id"]
+               for i,t in enumerate(("server","server","vm","vm"))]
+
+    async def link(src, dst):
+        return await asset_service.create_relation(db, dict(src_id=src,dst_id=dst,relation_type="hosts"))
+
+    with pytest.raises(BizError):
+        await link(c,a)
+    await link(a,c)
+    for src,dst,allowed in [(a,d,mode.endswith("N")), (b,c,mode.startswith("N"))]:
+        if allowed:
+            await link(src,dst)
+        else:
+            with pytest.raises(BizError):
+                await link(src,dst)
+    with pytest.raises(BizError):
+        await configure(db, "hosts")
+    await configure(db, "hosts", dict(rule,name="部署"))
+
+
+async def test_graph_direction_cycle_and_cap(db_session):
+    db = db_session
+    a,b,c = [(await asset_service.create_instance(db, dict(name=str(i),type_code="server")))["id"]
+             for i in range(3)]
+    for start,end in [(a,b),(b,c),(c,a)]:
+        await asset_service.create_relation(db, dict(src_id=start,dst_id=end,relation_type="depends_on"))
+    for direction, expected in (("in",{a,c}),("out",{a,b}),("both",{a,b,c})):
+        graph = await asset_service.graph(db,a,direction=direction)
+        assert {n["id"] for n in graph["nodes"]} == expected
+        graph = await asset_service.graph(db,a,depth=5,direction=direction)
+        assert len(graph["nodes"]) == len(graph["edges"]) == 3
+    graph = await asset_service.graph(db,a,depth=5,max_nodes=2)
+    assert graph["truncated"] and len(graph["edges"]) == 1
+    await asset_service.delete_instance(db,b)
+    graph = await asset_service.graph(db,a,depth=5)
+    assert len(graph["nodes"]) == 2 and len(graph["edges"]) == 1
+
+
+async def test_audit_import_and_redaction(db_session):
+    ci = await asset_service.create_instance(db_session, dict(
+        name="audit", type_code="server", attributes={"api_token":"REDACTION_SAMPLE"}))
+    await asset_service.update_instance(db_session, ci["id"], {"tags":["ops"]})
+    await asset_service.import_instances(db_session,"server",[{"名称":"audit","责任人":"new-owner"}])
+    logs = await asset_service.list_changes(db_session,ci_id=ci["id"])
+    assert "REDACTION_SAMPLE" not in str(logs)
+    assert any(r["field"]=="tags" and "ops" in r["new_value"] for r in logs["items"])
+    assert any(r["action"]=="import" and "new-owner" in r["new_value"] for r in logs["items"])

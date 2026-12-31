@@ -40,6 +40,9 @@ async def sync_zabbix_alerts(db: AsyncSession) -> dict[str, int]:
         logger.warning("同步 Zabbix 告警失败：%s", exc)
         return {"created": 0, "updated": 0, "resolved": 0, "deduped": 0}
 
+    from app.core.config import settings
+    if settings.alert_sync_from_epoch:
+        problems = [p for p in problems if int(p.get("clock") or 0) >= settings.alert_sync_from_epoch]
     current_ids: set[str] = set()
     created = 0
     updated = 0
@@ -129,6 +132,9 @@ async def sync_zabbix_alerts(db: AsyncSession) -> dict[str, int]:
     # 标记不再活跃的告警为已恢复（先取实例以便写状态机日志）
     resolved = 0
     stale_stmt = select(Alert).where(Alert.status == ALERT_PROBLEM)
+    if settings.alert_sync_from_epoch:
+        from app.core.timeutil import utc_from_ts
+        stale_stmt = stale_stmt.where(Alert.occurred_at >= utc_from_ts(settings.alert_sync_from_epoch))
     if current_ids:
         stale_stmt = stale_stmt.where(~Alert.event_id.in_(current_ids))
     stale_alerts = (await db.execute(stale_stmt)).scalars().all()

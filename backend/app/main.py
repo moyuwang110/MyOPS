@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
@@ -66,6 +67,9 @@ async def _ipam_daily_scan_loop() -> None:
 async def _asset_sync_loop() -> None:
     """后台循环：每天 03:00（北京时间）自动从 Zabbix / vCenter 同步资产。"""
     from app.services import asset_sync_service
+    if os.getenv("MYOPS_ASSET_AUTO_SYNC", "true").lower() in {"0", "false", "no", "off"}:
+        logger.info("资产每日自动同步已暂停")
+        return
 
     last_run_date = None
     while True:

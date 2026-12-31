@@ -8,17 +8,12 @@
           <template #header>
             <div class="card-header-flex">
               <b>CI 类型</b>
+              <ModelMapping :types="types" />
               <el-button type="primary" size="small" :icon="Plus" @click="openTypeCreate">新建类型</el-button>
             </div>
           </template>
-          <el-menu :default-active="String(activeTypeId)" @select="onSelect">
-            <el-menu-item v-for="t in types" :key="t.id" :index="String(t.id)">
-              <span class="menu-row">
-                <span>{{ t.name }}</span>
-                <el-tag size="small" effect="plain">{{ t.instance_count }}</el-tag>
-              </span>
-            </el-menu-item>
-          </el-menu>
+          <el-input v-model="modelQuery" clearable placeholder="搜索模型名称或编码" aria-label="搜索模型名称或编码" />
+          <ModelGroups :models="visibleModels" :active="activeTypeId" :searching="!!modelQuery.trim()" @select="onSelect" />
         </el-card>
       </el-col>
 
@@ -41,12 +36,21 @@
           </template>
 
           <el-table :data="attributes" v-loading="loading" border size="small">
+            <el-table-column label="分组 / 排序" min-width="120">
+              <template #default="{ row }">{{ row.group_name || '未分组' }} · {{ row.sort_order }}</template>
+            </el-table-column>
             <el-table-column prop="name" label="字段名" min-width="140">
               <template #default="{ row }"><span class="mono">{{ row.name }}</span></template>
             </el-table-column>
             <el-table-column prop="alias" label="中文别名" min-width="130" />
             <el-table-column prop="data_type" label="类型" width="90" align="center">
               <template #default="{ row }">{{ typeLabels[row.data_type] || row.data_type }}</template>
+            </el-table-column>
+            <el-table-column label="唯一约束" min-width="150">
+              <template #default="{ row }">
+                <el-tag v-if="row.unique_flag" size="small">单字段</el-tag>
+                <span v-if="row.unique_group">{{ row.unique_group }} · {{ uniqueCount(row.unique_group) > 1 ? '组合' : '待配对' }}</span>
+              </template>
             </el-table-column>
             <el-table-column label="所有权" width="120" align="center">
               <template #default="{ row }">
@@ -136,6 +140,17 @@
             <el-option v-for="(label, key) in ownerLabels" :key="key" :label="label" :value="key" />
           </el-select>
         </el-form-item>
+        <el-form-item label="属性分组">
+          <el-input v-model="attrForm.group_name" maxlength="64" placeholder="同名属性归组，留空为未分组" />
+        </el-form-item>
+        <el-form-item label="组内排序">
+          <el-input-number v-model="attrForm.sort_order" :min="0" :max="999999" :precision="0" />
+        </el-form-item>
+        <el-form-item label="单字段唯一"><el-switch v-model="attrForm.unique_flag" /></el-form-item>
+        <el-form-item label="组合唯一">
+          <el-input v-model="attrForm.unique_group" maxlength="64" placeholder="例如 IP与端口" clearable />
+          <small>同一模型中至少两个字段填写相同组合名，值均非空时校验。</small>
+        </el-form-item>
         <el-form-item label="可选项" v-if="attrForm.data_type === 'enum'">
           <el-select v-model="attrForm.enum_options" multiple filterable allow-create
                      default-first-option style="width: 100%" placeholder="回车添加" />
@@ -159,6 +174,8 @@
 </template>
 
 <script setup>
+import ModelMapping from "./ModelMapping.vue"
+import ModelGroups from './ModelGroups.vue'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { Edit, Plus } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -167,7 +184,10 @@ import api from '../../utils/api'
 const typeLabels = { string: '文本', number: '数值', bool: '布尔', date: '日期', enum: '枚举', json: 'JSON' }
 const ownerLabels = { discovered: '自动发现', manual: '人工维护', both: '双向' }
 
+import { filterModels } from "./modelFilter.js"
 const types = ref([])
+const modelQuery = ref("")
+const visibleModels = computed(() => filterModels(types.value, modelQuery.value))
 const activeTypeId = ref(null)
 const attributes = ref([])
 const loading = ref(false)
@@ -177,9 +197,10 @@ const typeVisible = ref(false)
 const typeForm = reactive({ id: null, code: '', name: '', identity_attr: 'name', sort_order: 99, enabled: true, remark: '' })
 
 const attrVisible = ref(false)
+const uniqueCount = group => attributes.value.filter(a => a.unique_group === group).length
 const attrForm = reactive({
   id: null, name: '', alias: '', data_type: 'string', owner: 'manual',
-  required: false, unique_flag: false, enum_options: [], searchable: false, show_in_list: false,
+  group_name: '', unique_group: '', sort_order: 0, required: false, unique_flag: false, enum_options: [], searchable: false, show_in_list: false,
 })
 
 const currentType = computed(() => types.value.find((t) => t.id === activeTypeId.value))
@@ -201,7 +222,9 @@ async function loadAttrs() {
   if (!activeTypeId.value) return
   loading.value = true
   try {
-    const { data } = await api.get(`/assets/types/${activeTypeId.value}/attributes`)
+    const id = activeTypeId.value
+    const { data } = await api.get(`/assets/types/${id}/attributes`)
+    if (id !== activeTypeId.value) return
     attributes.value = data || []
   } catch (e) {
     ElMessage.error(e.response?.data?.message || '获取属性失败')
@@ -278,7 +301,7 @@ async function removeType() {
 function openAttrCreate() {
   Object.assign(attrForm, {
     id: null, name: '', alias: '', data_type: 'string', owner: 'manual',
-    required: false, unique_flag: false, enum_options: [], searchable: false, show_in_list: false,
+    group_name: '', unique_group: '', sort_order: 0, required: false, unique_flag: false, enum_options: [], searchable: false, show_in_list: false,
   })
   attrVisible.value = true
 }
@@ -286,6 +309,7 @@ function openAttrCreate() {
 function openAttrEdit(row) {
   Object.assign(attrForm, {
     id: row.id, name: row.name, alias: row.alias, data_type: row.data_type,
+    group_name: row.group_name, unique_group: row.unique_group, sort_order: row.sort_order,
     owner: row.owner, required: row.required, unique_flag: row.unique_flag,
     enum_options: [...(row.enum_options || [])], searchable: row.searchable,
     show_in_list: row.show_in_list,
@@ -294,6 +318,9 @@ function openAttrEdit(row) {
 }
 
 async function saveAttr() {
+  if (attrForm.data_type === 'enum' && !attrForm.enum_options.some(v => v.trim())) {
+    return ElMessage.warning('枚举属性至少需要一个选项')
+  }
   if (!attrForm.name.trim() || !attrForm.alias.trim()) {
     ElMessage.warning('请填写字段名与中文别名')
     return
@@ -305,6 +332,7 @@ async function saveAttr() {
         alias: attrForm.alias, data_type: attrForm.data_type, owner: attrForm.owner,
         required: attrForm.required, unique_flag: attrForm.unique_flag,
         enum_options: attrForm.enum_options, searchable: attrForm.searchable,
+        group_name: attrForm.group_name, unique_group: attrForm.unique_group, sort_order: attrForm.sort_order,
         show_in_list: attrForm.show_in_list,
       })
     } else {
@@ -312,6 +340,7 @@ async function saveAttr() {
         name: attrForm.name, alias: attrForm.alias, data_type: attrForm.data_type,
         owner: attrForm.owner, required: attrForm.required, unique_flag: attrForm.unique_flag,
         enum_options: attrForm.enum_options, searchable: attrForm.searchable,
+        group_name: attrForm.group_name, unique_group: attrForm.unique_group, sort_order: attrForm.sort_order,
         show_in_list: attrForm.show_in_list,
       })
     }
@@ -343,12 +372,6 @@ onMounted(loadTypes)
 </script>
 
 <style scoped>
-.menu-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-}
 .tip {
   margin-top: 14px;
 }

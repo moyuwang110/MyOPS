@@ -1,13 +1,14 @@
 <template>
   <el-container class="layout-root">
     <!-- 桌面侧边栏 -->
-    <el-aside v-if="!isMobile" :width="collapsed ? 'var(--itops-sidebar-collapsed)' : 'var(--itops-sidebar-w)'"
+    <el-aside v-if="!isMobile" :width="collapsed ? 'var(--itops-sidebar-collapsed)' : sidebarWidth+'px'"
               class="sidebar" :class="{ collapsed }">
       <div class="logo">
         <img src="/favicon.png" alt="MYOPS" class="logo-img" />
         <span v-show="!collapsed" class="logo-text">MYOPS 运维平台</span>
       </div>
       <NavigationMenu :items="visibleMenus" :active-menu="activeMenu" :collapsed="collapsed"/>
+      <WidthGrip v-if="!collapsed" panel="sidebar" label="调整系统菜单宽度" :user="auth.username" @resize="sidebarWidth=$event"/>
     </el-aside>
 
     <!-- 移动端抽屉 -->
@@ -117,6 +118,7 @@
 
 <script setup>
 import { navigationFor, screen } from '../utils/navigation'
+import WidthGrip from '../components/WidthGrip.vue'
 import NavigationMenu from '../components/NavigationMenu.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -129,6 +131,7 @@ const router = useRouter()
 const auth = useAuthStore()
 const theme = useThemeStore()
 
+const sidebarWidth = ref(230)
 const collapsed = ref(false)
 const drawerOpen = ref(false)
 const isMobile = ref(window.innerWidth <= 768)
@@ -143,7 +146,7 @@ const pwdForm = reactive({ oldPassword: '', newPassword: '', confirmPassword: ''
 
 const destination = ref('')
 const settingsTabs = router.getRoutes().find(r => r.name === 'settings')?.meta.children || []
-const navigation = computed(() => navigationFor(perm => auth.has(perm), settingsTabs, auth.limited))
+const navigation = computed(() => navigationFor(perm => auth.has(perm), settingsTabs, auth.limited, auth.isAdmin))
 const visibleMenus = computed(() => navigation.value.sidebar)
 const shortcuts = computed(() => navigation.value.shortcuts)
 const section = computed(() => navigation.value.pages.get(route.path))
@@ -271,10 +274,10 @@ async function savePassword() {
   height: 100vh;
 }
 
-.sidebar {
+.layout-root > .sidebar {
   background: var(--el-bg-color);
   border-right: 1px solid var(--el-border-color-lighter);
-  transition: width 0.2s;
+  position: relative;
   overflow: hidden;
   display: flex;
   flex-direction: column;

@@ -9,6 +9,7 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     Float,
+    ForeignKey,
     Index,
     Integer,
     String,
@@ -56,6 +57,9 @@ class CIAttribute(Base, TimestampMixin):
     # discovered / manual / both
     owner: Mapped[str] = mapped_column(String(16), default="manual")
     required: Mapped[bool] = mapped_column(Boolean, default=False)
+    group_name: Mapped[str] = mapped_column(String(64), default="")
+    unique_group: Mapped[str] = mapped_column(String(64), default="")
+    configured: Mapped[bool] = mapped_column(Boolean, default=False)
     unique_flag: Mapped[bool] = mapped_column(Boolean, default=False)
     enum_options: Mapped[list[Any]] = mapped_column(JSON, default=list)
     searchable: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -135,3 +139,61 @@ class CIChangeLog(Base, TimestampMixin):
     new_value: Mapped[str] = mapped_column(Text, default="")
     operator: Mapped[str] = mapped_column(String(64), default="system", index=True)
     detail: Mapped[str] = mapped_column(Text, default="")
+
+
+class CIModelGroup(Base):
+    __tablename__ = "ci_model_groups"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(64), unique=True)
+    position: Mapped[int] = mapped_column(default=0)
+
+
+class CIModelMembership(Base):
+    __tablename__ = "ci_model_memberships"
+    type_id: Mapped[int] = mapped_column(ForeignKey("ci_types.id", ondelete="CASCADE"), primary_key=True)
+    group_id: Mapped[int] = mapped_column(ForeignKey("ci_model_groups.id", ondelete="RESTRICT"), index=True)
+
+
+class CIRelationType(Base):
+    __tablename__ = "ci_relation_types"
+    code: Mapped[str] = mapped_column(String(32), primary_key=True)
+    name: Mapped[str] = mapped_column(String(64))
+    src_type: Mapped[int] = mapped_column(ForeignKey("ci_types.id", ondelete="RESTRICT"))
+    dst_type: Mapped[int] = mapped_column(ForeignKey("ci_types.id", ondelete="RESTRICT"))
+    cardinality: Mapped[str] = mapped_column(String(3))
+
+
+class Rack(Base):
+    __tablename__ = "ci_racks"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(64), unique=True)
+    room: Mapped[str] = mapped_column(String(128), default="")
+    units: Mapped[int] = mapped_column(Integer)
+
+
+class RackDevice(Base):
+    __tablename__ = "ci_rack_devices"
+    ci_id: Mapped[int] = mapped_column(ForeignKey("ci_instances.id"), primary_key=True)
+    rack_id: Mapped[int] = mapped_column(ForeignKey("ci_racks.id"), index=True)
+    start_u: Mapped[int] = mapped_column(Integer)
+    height: Mapped[int] = mapped_column(Integer)
+
+
+class MonitorBinding(Base, TimestampMixin):
+    __tablename__ = "ci_monitor_bindings"
+    __table_args__ = (UniqueConstraint("source","external_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source: Mapped[str] = mapped_column(String(16))
+    external_id: Mapped[str] = mapped_column(String(255))
+    name: Mapped[str] = mapped_column(String(255))
+    ip: Mapped[str] = mapped_column(String(64), default="")
+    ci_id: Mapped[int | None] = mapped_column(ForeignKey("ci_instances.id", ondelete="SET NULL"))
+    reason: Mapped[str] = mapped_column(String(64), default="")
+    confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class AssetGrant(Base):
+    __tablename__ = "ci_user_grants"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id",ondelete="CASCADE"),primary_key=True)
+    type_id: Mapped[int] = mapped_column(ForeignKey("ci_types.id",ondelete="CASCADE"),primary_key=True)
+    access: Mapped[str] = mapped_column(String(8))

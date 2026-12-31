@@ -864,7 +864,7 @@ function matchLabel(t) {
 }
 
 function goAsset(row) {
-  router.push({ path: '/assets', query: { type: row.type_code, keyword: row.name || row.identity_key } })
+  router.push({ path: '/assets', query: { type: row.type_code, ci:row.id } })
 }
 
 async function runAnalyze() {

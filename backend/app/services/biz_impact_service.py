@@ -23,6 +23,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.asset import CIRelation, CIInstance
+from app.services import model_mapping as mapping
 from app.models.constants import (
     CI_REL_CONNECTED_TO,
     CI_REL_CONTAINS,
@@ -104,6 +105,12 @@ def _addr(ip: Any, port: Any) -> str:
 def _type_display(type_code: str, ci: CIInstance,
                   attrs: dict[str, Any]) -> tuple[str, str]:
     """返回 (标题, 详情)；标题为空表示沿用资产名。"""
+    original = type_code
+    type_code = mapping.role(type_code)
+    if original in mapping.ROLES:
+        ip = ", ".join(sorted(mapping.ips(original,attrs)))
+        attrs = {**attrs, "primary_ip":ip,"guest_ip":ip,"port":attrs.get("db_port"),
+                 "version":attrs.get("db_version"),"os":attrs.get("os_version")}
     if type_code == CI_TYPE_PORT_MAPPING:
         public = _addr(attrs.get("Dst_IP"), attrs.get("internet_port"))
         private = _addr(attrs.get("vserver_ip"), attrs.get("Intranet_port"))
@@ -139,6 +146,10 @@ async def find_host_ci(db: AsyncSession, host: str, host_ip: str) -> CIInstance 
     """按主机名/IP 匹配宿主资产（server 类型优先，其次任意类型）。"""
     from sqlalchemy import func
 
+    if await mapping.active(db):
+        rows = await mapping.hosts(db)
+        ids = await mapping.resolve(db, rows, host_ip, [host])
+        return next((ci for ci,t in rows if ci.id in ids),None) if len(ids)==1 else None
     conds = []
     h = (host or "").strip()
     ip = (host_ip or "").strip()

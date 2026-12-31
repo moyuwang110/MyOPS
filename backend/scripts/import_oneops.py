@@ -551,6 +551,9 @@ async def reset_imported(db) -> int:
 
 async def run(args) -> None:
     async with AsyncSessionLocal() as db:
+        from app.services.model_mapping import active
+        if await active(db):
+            raise RuntimeError("VEOPS 模型已启用，禁止运行旧版导入和重置")
         cfg = await load_oneops_config(db)
         log.info(f"OneOps: {cfg['base_url']}  用户: {cfg['username']}")
 

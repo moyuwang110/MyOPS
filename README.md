@@ -24,7 +24,7 @@ MYOPS 是一个**面向中小规模基础设施的自建运维平台**。它不�
 
 - **夜班收到一条 CPU 打满告警**：平台自动拉取告警前后 30 分钟指标 + 主机日志 + 同机其他告警，AI 给出「根因 / 证据链 / 影响面 / 处置建议 / 预防措施」，并推送到飞书群；
 - **月初要做资源盘点**：直接在「报表中心」导出全量主机运行分析（Excel / HTML / PDF），或生成 Zabbix 告警周报；
-- **想知道某台机器归谁、跑什么**：资产中心按 IP / 主机名反查，自动发现 + 人工维护双轨，人工字段不会被同步覆盖；
+- **想知道某台机器归谁、跑什么**：资产中心按 IP / 主机名反查，VEOPS 模式将监控对象关联到已建档资产；
 - **变更窗口被告警刷屏**：在告警工作台批量确认，报表与大屏统计不受干扰。
 
 **技术底座**：Python 3.11 + FastAPI（全异步）+ SQLAlchemy 2.0；Vue 3 + Vite + Element Plus + ECharts；SQLite 零配置起步，可一键切 PostgreSQL；Docker Compose 单机部署。
@@ -50,9 +50,15 @@ MYOPS 是一个**面向中小规模基础设施的自建运维平台**。它不�
 3. 核对匹配清单，设置告警处置、APM 摘要和站内提醒等级，点击「保存并限制范围」。例如，选择 SQL Databases 组会包含组内主机的数据库告警和操作系统告警。
 4. 受限用户登录后进入主界面。有告警查看权限时默认进入「我的告警」，否则进入资产台账。选择主机可查看资源使用率及近一小时 APM 摘要。原有微信通知继续由 Zabbix 发送。
 
-**权限边界**：所有登录用户均可查看资产中心、日志中心和知识库。主机范围用于我的告警和关联 APM，不过滤这三个共享模块。编辑、审核和 AI 分析仍检查角色权限，受限账号的 IP 管理为只读。角色决定操作上限。空范围不授权任何主机，「解除限制」则恢复原角色的全局权限。Zabbix 不可用时无法加载授权资源，不会回退到全量数据。
+**权限边界**：所有登录用户均有资产中心、日志中心和知识库入口。超级管理员在「用户与权限 → 资产授权」逐项或整组配置台账模型。台账默认进入首个已授权模型。拖动菜单右边缘或资产详情左边缘可调整宽度，双击恢复默认。普通账号默认无模型授权，只读允许查看和导出，读写可维护资产，访客权限上限为只读。「服务器」对应计算机组当前四个模型，新增模型需另行授权。主机范围用于我的告警和关联 APM，不过滤这三个共享模块。编辑、审核和 AI 分析仍检查角色权限，受限账号的 IP 管理为只读。角色决定操作上限。空范围不授权任何主机，「解除限制」则恢复原角色的全局权限。Zabbix 不可用时无法加载授权资源，不会回退到全量数据。
 
 [本次功能更新](change.md)
+
+## 日志 AI 分析
+
+在「日志中心 → 日志分析」选择日志类型、主机和时间范围，点击「AI 分析」。右侧面板展示任务阶段和用时。关闭面板或刷新后，可通过「分析历史」查看最近 30 次任务、失败原因和已生成的报告。
+
+需要 `analysis.run` 权限。每个账号同时运行一个后台任务，最多等待 4 分钟。重新分析使用原筛选条件并再次调用模型。查看历史和下载 Markdown 不调用模型。历史只记录新版面板创建的任务。服务重启可能中断正在运行的任务，超时后可重试。
 
 ## 飞书告警模板
 
@@ -75,7 +81,7 @@ MYOPS 是一个**面向中小规模基础设施的自建运维平台**。它不�
 | **监控中心** | Zabbix 主机、监控项、问题查询 | 兼容 Zabbix 6.0 / 7.0 / 8.0（自动切换认证方式）；主机资源概览 |
 | **报表中心** | 报表输出 + 服务器运行分析 | **Zabbix 巡检报告（HTML/打印 PDF）**；多主机运行分析（≤10 台）；Excel / HTML / PDF 导出 |
 | **监控大屏** | 面向管理者的趋势大屏 | 7 天周趋势 + 24h 趋势 + 恢复率；30 秒自动刷新；深色科技风 |
-| **资产中心（CMDB）** | 6 类 CI + 自动发现 + 关系拓扑 | Zabbix / vCenter 每日同步；字段所有权隔离；失联不删除；字段级审计 |
+| **资产中心（CMDB）** | 动态模型、服务器参数下拉与多盘编辑、详情关系图、逐层展开拓扑、机柜卡片与拖动移位、变更审计 | 用户模型授权、分组搜索、组合唯一、批量操作、Excel 导入导出、IPAM 与监控联动 |
 | **IPAM** | 网段、VLAN、IP 地址管理 | 冲突检测；每日自动扫描；变更审计与网段资产关联 |
 | **日志聚合** | OpenObserve 统一查询 | 日志流自动发现；字段映射可配；注入防护 |
 | **安全** | 凭据加密 + 会话管控 | Fernet 加密存储；接口脱敏；JWT 黑名单；登录限流；默认密钥启动强校验 |
@@ -109,7 +115,7 @@ flowchart LR
     subgraph Task[后台任务]
         T1[告警同步 60s]
         T2[IPAM 扫描 每日]
-        T3[资产同步 每日]
+        T3[定时资产同步 可关闭]
     end
 
     Apps[应用探针] -->|OTLP| RX[链路接收与拨测]
@@ -140,7 +146,9 @@ flowchart LR
 | [设计文档](docs/01-设计文档.md) | 架构评审 / 开发 | 设计原则、模块划分、详细设计、数据模型、取舍与风险 |
 | [技术文档](docs/02-技术文档.md) | 开发 / 运维 | 技术栈、工程结构、关键实现、接口规范、部署运维 |
 | [功能文档](docs/03-功能文档.md) | 最终用户 | 快速开始、11 个模块操作指引、典型场景、FAQ |
-| [资产中心设计](docs/cmdb-design.md) | 开发 | CMDB 字段所有权、发现与关系推断细节 |
+| [资产中心使用指南](docs/cmdb-guide.md) | 管理员、运维 | 模型授权、台账、关系图、机柜操作和常见问题 |
+| [旧版资产中心设计](docs/cmdb-design.md) | 开发 | 历史模型与自动发现设计 |
+| [VEOPS 配置迁移](docs/CMDB-VEOPS迁移.md) | 运维 | 只读导出、预览、演练、冲突回滚及字段转换限制 |
 | [部署文档](DEPLOY.md) | 运维 | 完整部署、配置顺序、备份与排障 |
 
 ---
@@ -162,7 +170,7 @@ flowchart LR
 | 分析触发 | 告警到达按开关自动入队；界面手动/重新触发；**后台异步执行**，界面轮询状态（pending/processing/success/failed） |
 | 通知推送 | 飞书 interactive 卡片 + 企业微信 markdown，支持签名校验；自动或手动推送，超长自动截断并附报告链接 |
 | VMware 集成 | vCenter 虚拟机清单（电源状态 / OS / CPU / 内存 / 资源池）；**告警工作台 VMware 虚拟机信息卡片**（按主机 IP / 主机名自动匹配）；**Vcenter** 页面支持**列宽可调 + 列拖拽排序**（持久化 localStorage） |
-| 资产中心（内置 CMDB） | 6 类内置 CI（服务器 / 虚拟机 / 数据库 / 中间件 / 网络设备 / 应用）+ 有限自定义属性；**Zabbix / vCenter 自动发现**（每天 03:00 同步，也可手动触发）；**字段所有权隔离**（`discovered` / `manual` / `both`）；**失联不删除**（标记 `missing`）；CRUD + 软删除恢复 + 批量改字段；**关系管理与拓扑图**（1~2 跳力导向）；**字段级变更审计**；与告警详情 / 主机页 / IPAM / 仪表盘联动 |
+| 资产中心（内置 CMDB） | VEOPS 模式下 Zabbix 和 vCenter 仅关联已有资产，支持自定义模型、属性、关系类型与逐层展开的双向拓扑。机柜管理支持 U 位校验和跨柜移位。资产详情可跳转 IPAM、告警、日志和同 IP 的 APM 对象。 |
 | IPAM 地址管理 | VLAN CRUD（ID 1–4094 校验）、网段 CRUD（CIDR / 网关 / 用途 / VLAN / 自动扫描开关）、IP 扫描入库 + 手工登记 / 释放、**冲突检测**（MAC 重复、已登记但未在线）、**每日自动扫描**（北京时间 02:00）、变更时间线；冲突页头部红色告警条；网段卡片显示**关联资产数** |
 | 安全 | 第三方凭据 Fernet 加密存储；接口脱敏；JWT 登出黑名单落库；默认密钥/口令**启动强校验**；登录滑动窗口限频；处置白名单双重拦截 |
 
@@ -334,11 +342,15 @@ npm run build
 | GET | `/assets/instances/{id}/relations` | 某资产的全部关系（区分入向 / 出向） |
 | POST/DELETE | `/assets/relations` `/assets/relations/{id}` | 建立 / 删除关系 |
 | POST | `/assets/relations/{id}/adopt` | 推断关系转为人工确认 |
-| GET | `/assets/graph` | 关系拓扑图（`root_id` + `depth` 1~2，上限 200 节点） |
-| POST | `/assets/sync` | 立即执行自动发现同步（`source` = all / zabbix / vcenter） |
+| GET | `/assets/graph` | 关系拓扑图（`root_id` + `depth` 1~5，direction 可选 both、in、out，上限 200 节点） |
+| POST | `/assets/sync` | 超级管理员手动同步监控对象（`source` = all / zabbix / vcenter） |
+| GET/PUT | `/users/{uid}/asset-access` | 读取或整体替换用户的模型授权 |
+| POST | `/assets/instances/bulk-delete` | 批量软删除可写资产 |
+| GET/POST | `/assets/dcim/racks` | 查询机柜及占用情况、创建机柜 |
+| PUT/DELETE | `/assets/dcim/devices/{cid}` | 上架、移位或下架设备 |
 | GET | `/assets/stats` | 资产统计（各类型数量、状态分布、失联数、待确认关系数） |
 | GET | `/assets/subnet-assets` | 各 IPAM 网段内的资产数量 |
-| GET | `/assets/changes` | 全局变更记录（分页 + 关键字 / 动作 / 操作人筛选） |
+| GET | `/assets/changes` | 按权限查看变更记录（分页 + 关键字 / 动作 / 操作人筛选） |
 | GET | `/assets/export` `POST /assets/import` | 资产导出 / 导入（CSV、XLSX，按类型分流、幂等回填） |
 | GET | `/host-runtime/analysis` | 服务器运行分析（`host_ids` 多主机 ≤10、任意起止时间；返回指标聚合 / 异常归纳 / 数据缺口） |
 | GET | `/host-runtime/export` | 运行分析导出（`format=xlsx|html|pdf`） |
@@ -420,41 +432,10 @@ Zabbix 告警 Webhook
 
 ## 资产中心工作流
 
-```
-Zabbix 主机 / vCenter 虚拟机
-        │
-        ▼
-  每日 03:00 自动同步（或在资产列表页点「立即同步」）
-        │
-        ├─► upsert by identity_key
-        │     Zabbix → server（identity_key = 技术主机名 host）
-        │     vCenter → vm（identity_key = MoRef mor，改名不新建）
-        │
-        ├─► 字段所有权判定
-        │     discovered → 直接覆盖
-        │     manual     → 跳过（人工字段永不被同步覆盖）
-        │     both       → 人工优先，仅当值为空才写入
-        │
-        ├─► 源中消失的 CI → status = missing（不物理删除）
-        │
-        └─► 关系推断
-              vm.guest_ip == server.primary_ip → same_asset (0.7)
-              主机名去域名后缀相等              → same_asset (0.5)
-        │
-        ▼
-  ci_instances / ci_relations / ci_change_logs
-        │
-        ▼
-  资产中心（列表 / 详情 / 类型与属性 / 关系拓扑 / 变更记录）
-        │
-        ├─► 告警详情「所属资产」卡片（按 host_ip / host 反查）
-        ├─► 主机页主机名点击跳转
-        ├─► IPAM 网段卡片「关联资产 N」（按主 IP 落在 CIDR 内统计）
-        └─► 仪表盘资产总数 / 失联数 / 待确认关系
-```
-
-- **人工维护**在「类型与属性」页补全机房、机柜、序列号、责任人、业务系统等字段，这些字段在下一次同步中不会被覆盖。
-- **推断关系**在拓扑图中以虚线展示，确认无误后可点「采纳」转为人工关系。
+1. 按 [VEOPS 配置迁移](docs/CMDB-VEOPS迁移.md) 预览并导入模型配置，另行导入或新建资产。
+2. 在「用户与权限」配置模型授权。普通用户默认无模型访问权，进入台账后按授权范围选择模型。
+3. 从资产详情逐层展开上下游关系，在机柜卡片中查看设备位置。操作说明见 [资产中心使用指南](docs/cmdb-guide.md)。
+4. VEOPS 模式下，Zabbix 和 vCenter 同步只关联已有资产。未匹配或匹配到多个候选的对象需要人工确认。定时同步由后端环境变量控制。
 
 ---
 
@@ -471,8 +452,12 @@ Zabbix 主机 / vCenter 虚拟机
 
 ## 验证
 
-- 后端测试：`cd backend && ../.venv/bin/python -m pytest`（190+ 通过，覆盖去重、脱敏、降级、JSON 解析容错、签名、JWT 黑名单、IPAM CRUD、资产中心字段所有权 / 同步 / 关系推断、处置白名单、运行分析聚合与导出等）
-- 前端构建：`cd frontend && npm run build`（零错误）
+安装依赖后，在项目根目录分别运行以下命令。后端测试使用隔离测试库。
+
+```sh
+(cd backend && python -m pytest)
+(cd frontend && node --test tests/*.test.mjs && npm run build)
+```
 
 ---
 
@@ -493,6 +478,8 @@ Zabbix 主机 / vCenter 虚拟机
 | `ANALYSIS_AUTO_ENABLED` | 告警到达自动分析 | `true` |
 | `ANALYSIS_BEFORE_MINUTES` / `ANALYSIS_AFTER_MINUTES` | 指标/日志取数窗口 | 30 / 10 |
 | `COOKIE_SECURE` | 登录 Cookie 是否加 Secure | `false`（HTTP 反代下保持 false） |
+| `MYOPS_MODEL_PROFILE` | 设为 `veops` 启用 VEOPS 模式 | 未指定时按已有模型判断 |
+| `MYOPS_ASSET_AUTO_SYNC` | 资产定时同步开关 | `true` |
 | `ALERT_SYNC_INTERVAL` | Zabbix 告警定时同步间隔（秒） | `60`（代码常量，非 env） |
 
 ---

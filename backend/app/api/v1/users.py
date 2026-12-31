@@ -10,6 +10,13 @@ from app.core.database import get_db
 from app.core.exceptions import BizError
 from app.services import rbac_service
 
+from typing import Literal
+from sqlalchemy import select, delete
+from app.models.asset import AssetGrant, CIType, CIChangeLog
+from app.models.auth import User
+from app.services.asset_audit import encode
+
+
 router = APIRouter(prefix="/users", tags=["users"])
 
 
@@ -119,3 +126,41 @@ async def reset_password(
     except ValueError as exc:
         raise BizError(str(exc), code="invalid", http_status=400) from exc
     return {"ok": True}
+
+
+class AssetAccessIn(BaseModel):
+    grants: dict[int, Literal["read","write"]]
+
+
+@router.get("/{uid}/asset-access")
+async def read_asset_access(uid: int,db: AsyncSession=Depends(get_db),
+                            actor=Depends(require_permission("user.manage"))):
+    target=await db.get(User,uid)
+    if not target:
+        raise BizError("账号不存在",http_status=404)
+    grants=await db.scalars(select(AssetGrant).filter_by(user_id=uid))
+    return {"grants":{g.type_id:g.access for g in grants},
+            "can_write":await rbac_service.has_permission(db,target,"asset.edit")}
+
+
+@router.put("/{uid}/asset-access")
+async def save_asset_access(uid:int,payload:AssetAccessIn,db:AsyncSession=Depends(get_db),
+                            actor=Depends(require_permission("user.manage"))):
+    target=await db.get(User,uid,with_for_update=True)
+    if not target or target.role=="super_admin":
+        raise BizError("目标用户不存在或为超级管理员")
+    if "write" in payload.grants.values() and not await rbac_service.has_permission(db,target,"asset.edit"):
+        raise BizError("当前角色仅支持只读授权")
+    models={t.id:t.name for t in await db.scalars(select(CIType))}
+    if set(payload.grants)-models.keys():
+        raise BizError("资产模型已变化，请刷新后重试")
+    old={g.type_id:g.access for g in await db.scalars(select(AssetGrant).filter_by(user_id=uid))}
+    if old!=payload.grants:
+        await db.execute(delete(AssetGrant).where(AssetGrant.user_id==uid))
+        db.add_all([AssetGrant(user_id=uid,type_id=k,access=v) for k,v in payload.grants.items()])
+        def describe(entries):
+            return encode("授权",{f"{models[k]} #{k}":"读写" if v=="write" else "只读" for k,v in entries.items()})
+        db.add(CIChangeLog(ci_id=0,ci_name=target.username,ci_type="资产授权",action="update",
+            operator=actor.username,field="资产授权",old_value=describe(old),new_value=describe(payload.grants)))
+        await db.commit()
+    return {"ok":True}

@@ -49,7 +49,7 @@
             <el-tag size="small" :type="levelType(row.level)" effect="plain">{{ row.level || '-' }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="host" label="主机" width="120" show-overflow-tooltip />
+        <el-table-column label="主机" width="150" show-overflow-tooltip><template #default="{row}"><router-link :to="{path:'/assets',query:hostIps[row.host]?{ip:hostIps[row.host]}:{keyword:row.host}}">{{row.host}}</router-link></template></el-table-column>
         <el-table-column prop="source" label="来源" width="130" show-overflow-tooltip />
         <el-table-column prop="message" label="日志内容" min-width="320" show-overflow-tooltip />
         <template #empty>
@@ -64,6 +64,8 @@
 
 <script setup>
 import { onMounted, ref } from 'vue'
+import {useRoute} from "vue-router"
+const assetIp=String(useRoute().query.ip || "")
 import { Search } from '@element-plus/icons-vue'
 import api from '../../utils/api'
 import { fmtTime } from '../../utils/format'
@@ -119,6 +121,11 @@ async function loadPlatforms() {
   if (data.length) {
     platform.value = data[0].provider
     await Promise.all([loadStreams(), loadFilters()])
+    if(assetIp){
+      hosts.value=hostOptions.value.filter(h=>h===assetIp || hostIps.value[h]===assetIp)
+      if(!hosts.value.length) hosts.value=[assetIp]
+      await query()
+    }
   }
 }
 

@@ -519,6 +519,12 @@ class ZabbixClient:
             "sortorder": "DESC",
             "limit": limit,
         }
+        if settings.alert_sync_from_epoch:
+            params["time_from"] = settings.alert_sync_from_epoch
+            allowed = [s for s in (3, 4, 5) if not severities or s in severities]
+            if not allowed:
+                return []
+            severities = allowed
         # 级别筛选：problem.get 原生支持 severities
         if severities:
             params["severities"] = severities
@@ -538,6 +544,12 @@ class ZabbixClient:
         out: list[dict[str, Any]] = []
         trigger_ids: set[str] = set()
         for r in rows or []:
+            if settings.alert_sync_from_epoch and (
+                int(r.get("clock") or 0) < settings.alert_sync_from_epoch
+                or str(r.get("severity")) not in {"3", "4", "5"}
+                or str(r.get("r_eventid") or "0") != "0"
+            ):
+                continue
             obj_id = r.get("objectid")
             if obj_id:
                 trigger_ids.add(str(obj_id))

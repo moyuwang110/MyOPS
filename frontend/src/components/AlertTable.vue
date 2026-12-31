@@ -121,6 +121,7 @@ function handlingTag(state) {
 }
 
 const props = defineProps({
+  hostIp: {type:String,default:''},
   status: { type: String, default: 'problem' },
   // 是否显示"降噪"列（未恢复告警列表）
   showNoise: { type: Boolean, default: false },
@@ -155,6 +156,7 @@ async function reload(target = 1) {
   try {
     const params = { status: props.status, page: target, page_size: pageSize,
       sort: props.status === 'problem' ? 'severity' : undefined }
+    if (props.hostIp) params.host_ip = props.hostIp
     if (filters.host.trim()) params.host = filters.host.trim()
     if (filters.severities && filters.severities.length) {
       params.severities = filters.severities

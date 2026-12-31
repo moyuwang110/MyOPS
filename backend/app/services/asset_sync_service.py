@@ -11,6 +11,7 @@ import logging
 import re
 from typing import Any
 
+from app.services import model_mapping as mapping
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -54,6 +55,8 @@ def _ips(value: Any) -> list[str]:
 async def sync_zabbix(db: AsyncSession) -> dict[str, Any]:
     """从 Zabbix 同步主机为 server 类型 CI。"""
     hosts = await zabbix_service.query_hosts_overview(db, limit=2000)
+    if await mapping.active(db):
+        return await mapping.reconcile(db,"zabbix",hosts)
     seen: set[str] = set()
     created = updated = 0
     for h in hosts:
@@ -86,7 +89,8 @@ async def sync_zabbix(db: AsyncSession) -> dict[str, Any]:
 
 async def sync_vcenter(db: AsyncSession) -> dict[str, Any]:
     """从 vCenter 同步虚拟机为 vm 类型 CI（vm 类型已下线时跳过）。"""
-    if not await _type_id(db, CI_TYPE_VM):
+    mapped = await mapping.active(db)
+    if not mapped and not await _type_id(db, CI_TYPE_VM):
         return {"source": CI_SOURCE_VCENTER, "created": 0, "updated": 0,
                 "missing": 0, "total": 0, "skipped": True,
                 "message": "虚拟机类型已下线，跳过 vCenter 同步"}
@@ -95,6 +99,8 @@ async def sync_vcenter(db: AsyncSession) -> dict[str, Any]:
         vms = await vmware_service.list_vms_safe(client)
     finally:
         await client.disconnect()
+    if mapped:
+        return await mapping.reconcile(db,"vcenter",vms)
     seen: set[str] = set()
     created = updated = 0
     for vm in vms:
@@ -148,6 +154,8 @@ async def infer_relations(db: AsyncSession) -> int:
     - 数据库 → 主机：主 IP 相同 → runs_on
     - 应用 → 主机：应用 IP 相同 → runs_on
     """
+    if await mapping.active(db):
+        return await mapping.infer(db)
     codes = (CI_TYPE_SERVER, CI_TYPE_VM, CI_TYPE_DATABASE, CI_TYPE_APP, "port_mapping")
     code_tid: dict[str, int] = {}
     for code in codes:
@@ -269,9 +277,11 @@ async def sync_all(db: AsyncSession, source: str = "all") -> dict[str, Any]:
         try:
             results.append(await fn(db))
         except BizError as exc:
+            await db.rollback()
             errors.append({"source": name, "message": exc.message})
             logger.warning("资产同步失败 source=%s: %s", name, exc.message)
         except Exception as exc:  # noqa: BLE001
+            await db.rollback()
             errors.append({"source": name, "message": str(exc)})
             logger.exception("资产同步异常 source=%s", name)
     try:

@@ -51,6 +51,13 @@ async def receive_zabbix(
         logger.warning("告警报文解析失败: %s; 原始报文: %s", exc, payload)
         raise BizError(str(exc), code="bad_payload", http_status=400) from exc
 
+    if settings.alert_sync_from_epoch:
+        from app.core.timeutil import utc_from_ts
+        occurred = alert_service._parse_time(payload)
+        if not occurred or occurred < utc_from_ts(settings.alert_sync_from_epoch):
+            return {"ok": True, "ignored": True, "reason": "缺少有效时间或早于同步起点"}
+        if parsed["is_recovery"] and not await alert_service.get_alert_by_event(db, parsed["event_id"]):
+            return {"ok": True, "ignored": True, "reason": "没有对应的告警"}
     # 仅接收「一般严重」及以上（Zabbix severity >= 3）的告警
     if not alert_service.is_sync_severity(parsed["severity"]):
         logger.info("忽略低级别告警：severity=%s event_id=%s",

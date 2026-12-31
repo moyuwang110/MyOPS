@@ -2,6 +2,7 @@
 <div class="page-container apm">
   <div class="page-head">
     <div class="line"><el-button v-if="source" @click="navigate('')">← 全部服务</el-button><h2 class="page-title">{{current?.name||'服务拓扑'}}</h2></div>
+    <router-link v-if="current?.ip" :to="{path:'/assets',query:{ip:current.ip}}">主机资产 · {{current.ip}}</router-link>
     <div class="line"><el-radio-group v-model="minutes" @change="load"><el-radio-button v-for="(v,k) in periods" :key="k" :value="v">{{k}}</el-radio-button></el-radio-group>
     <el-button :loading="busy" @click="load">刷新</el-button></div>
   </div>

@@ -143,3 +143,69 @@ async def test_rename_user_refreshes_token(client, auth_headers):
                           headers={"Authorization": f"Bearer {new_token}"})
     assert me.status_code == 200
     assert me.json()["username"] == "admin2"
+
+
+async def test_asset_audit_access(client, auth_headers):
+    await _create_user(client, auth_headers, "audit_reader", "guest")
+    root = "/api/v1/assets"
+    groups = root + "/model-groups"
+    created = await client.post(groups, headers=auth_headers, json={"name":"初始组"})
+    assert created.status_code == 200, created.text
+    path = groups + "/" + str(created.json()["id"])
+    assert (await client.put(path, headers=auth_headers, json={"name":"更新组"})).status_code == 200
+    assert (await client.post(groups, headers=auth_headers, json={"name":"更新组"})).status_code == 409
+    logs = await client.get(root + "/changes", params={"category":"模型分组"})
+    assert logs.status_code == 200
+    assert logs.json()["total"] == 2
+    event = logs.json()["items"][0]
+    assert event["operator"] == "admin" and event["action"] == "update"
+    assert "初始组" in event["old_value"] and "更新组" in event["new_value"]
+    await _login(client, "audit_reader", "pass-123456")
+    assert (await client.delete(path)).status_code == 403
+    visible = await client.get(root + "/changes", params={"category":"模型分组"})
+    assert visible.json()["total"] == 0
+    client.cookies.clear()
+    assert (await client.get(root + "/changes")).status_code == 401
+
+
+async def test_asset_model_grants(client,auth_headers,db_session):
+    from app.services import asset_service as service
+    for k in ("server","app","database"):
+        await service.create_type(db_session,dict(code=k,name="应用" if k=="app" else k))
+    user=await _create_user(client,auth_headers,"modelops","ops")
+    url=f"/api/v1/users/{user['id']}/asset-access"
+    root="/api/v1/assets"
+    types={t['code']:t['id'] for t in await service.list_types(db_session)}
+    a,b,c=[(await service.create_instance(db_session,dict(name=k,type_code=k,attributes={})))["id"]
+           for k in ("server","app","database")]
+    await service.create_relation(db_session,dict(src_id=a,dst_id=c,relation_type="depends_on"))
+    rack=(await client.post(root+"/dcim/racks",headers=auth_headers,json={"name":"A01","units":12})).json()
+    assert (await client.put(root+f"/dcim/devices/{c}",headers=auth_headers,
+        json={"rack_id":rack["id"],"start_u":1,"height":2})).status_code==200
+    grants={str(types['server']):"write",str(types["app"]):"read"}
+    assert (await client.put(url,headers=auth_headers,json={"grants":grants})).status_code==200
+    assert (await client.get(url,headers=auth_headers)).json()["grants"]==grants
+    await _login(client,"modelops","pass-123456")
+    assert (await client.put(url,json={"grants":{}})).status_code==403
+    assert {t["code"]:t["access"] for t in (await client.get(root+"/types?include_attributes=true")).json()}=={"server":"write","app":"read"}
+    assert (await client.get(root+"/instances")).json()["total"]==2
+    assert (await client.get(root+f"/instances/{c}")).status_code==404
+    assert not (await client.get(root+f"/instances/{a}")).json()["relations"]
+    devices=(await client.get(root+"/dcim/racks")).json()[0]["devices"]
+    assert devices==[dict(ci_id=None,name="已占用",start_u=1,height=2)]
+    assert (await client.get(root+"/model-groups")).status_code==200
+    assert (await client.get(root+"/stats")).status_code==200
+    assert not (await client.get(root+f"/graph?root_id={a}")).json()["edges"]
+    assert (await client.get(root+"/lookup?keyword=database")).json()["total"]==0
+    assert (await client.get(root+"/export?type_code=database")).status_code==404
+    assert (await client.put(root+f"/instances/{a}",json={"owner":"ops"})).status_code==200
+    assert (await client.put(root+f"/instances/{b}",json={"owner":"ops"})).status_code==403
+    assert (await client.post(root+"/instances/bulk-delete",json={"ids":[a,b]})).status_code==403
+    assert (await client.post(root+"/instances",json={"type_code":"database","name":"hidden"})).status_code==403
+    assert (await client.post(root+"/sync")).status_code==403
+    assert (await client.post(root+"/import?type_code=server",content="类型,名称\n应用,bad".encode())).status_code==403
+    client.cookies.clear()
+    assert (await client.put(url,headers=auth_headers,json={"grants":{}})).status_code==200
+    await _login(client,"modelops","pass-123456")
+    assert (await client.get(root+"/types")).json()==[]
+    assert (await client.get(root+"/instances")).json()["total"]==0

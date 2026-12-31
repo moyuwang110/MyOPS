@@ -6,6 +6,7 @@ import time
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from app.services import model_mapping as mapping
 from sqlalchemy import select, or_
 from app.api.deps import require_permission
 from app.core.database import get_db
@@ -95,18 +96,24 @@ async def infrastructure(oid:str,db=Depends(get_db),user=Depends(require_permiss
     result['subnet']=subnet_match(ip,pairs)
     records=(await db.execute(select(CIInstance,CIType.code).join(CIType,CIType.id==CIInstance.type_id)
               .where(CIInstance.is_deleted.is_(False),CIInstance.status.notin_(['retired','missing'])))).all()
-    roots={ci.id for ci,t in records if t=='server' and ((ci.attributes or {}).get('primary_ip')==ip or
-           (o['host'] and ci.identity_key==o['host']))}
+    if await mapping.active(db):
+        roots=await mapping.resolve(db,await mapping.hosts(db),ip,[o.get('host')])
+        if len(roots)>1:
+            roots=set()
+            result['notes'].append('多个候选资产，未自动关联')
+    else:
+        roots={ci.id for ci,t in records if t=='server' and ((ci.attributes or {}).get('primary_ip')==ip or
+               (o['host'] and ci.identity_key==o['host']))}
     links=(await db.scalars(select(CIRelation).where(or_(CIRelation.src_id.in_(roots),CIRelation.dst_id.in_(roots))))).all()
     related={r.dst_id if r.src_id in roots else r.src_id:r for r in links}
     for ci,t in records:
         a=ci.attributes or {}
         if ci.id in roots:
-            result['asset']=dict(name=ci.name,os=a.get('os'),cores=a.get('cpu_cores'),ram=a.get('memory_gb'))
-        elif t=='port_mapping' and (ci.id in related or a.get('vserver_ip')==ip):
+            result['asset']=dict(name=ci.name,os=a.get('os') or a.get('os_version') or a.get('feilios'),cores=a.get('cpu_cores') or a.get('cpu_count'),ram=a.get('memory_gb') or a.get('ram_size'))
+        elif mapping.role(t)=='port_mapping' and (ci.id in related or a.get('vserver_ip')==ip):
             result['mappings'].append(dict(public=a.get('Dst_IP'),port=a.get('internet_port'),inside=a.get('Intranet_port'),
                                            private=a.get('vserver_ip'),name=ci.name))
-        elif ci.id in related and t not in ('person','department'):
+        elif ci.id in related and mapping.role(t) not in ('person','department'):
             r=related[ci.id]
             result['relations'].append(dict(name=ci.name,kind=t,rel=r.relation_type,source=r.source,
                 inbound=r.dst_id in roots,confidence=r.confidence))

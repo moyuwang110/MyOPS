@@ -3,7 +3,10 @@ from __future__ import annotations
 
 import time
 
-from fastapi import APIRouter, Depends, Query
+from sqlalchemy import select
+from sqlalchemy.orm import defer
+from app.services import log_jobs as jobs
+from fastapi import BackgroundTasks, APIRouter, Depends, Query
 from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -152,3 +155,41 @@ async def analysis_ai(
         end_ts=end_ts,
         keyword=payload.keyword or "",
     )
+
+
+@router.post("/analysis/jobs", status_code=202)
+async def create_job(payload: LogAIRequest, background: BackgroundTasks,
+                     db: AsyncSession = Depends(get_db),
+                     user=Depends(require_permission("analysis.run"))):
+    now = int(time.time())
+    try:
+        start = zabbix_service.parse_time(payload.start) or now - 3600
+        end = zabbix_service.parse_time(payload.end) or now
+    except ValueError:
+        raise BizError("时间格式不正确")
+    if end <= start:
+        raise BizError("结束时间必须晚于开始时间")
+    params = dict(platform=payload.platform, stream=payload.stream,
+                  hosts=split_keywords(payload.hosts) if payload.hosts else [],
+                  start_ts=start, end_ts=end, keyword=payload.keyword)
+    data = await jobs.create(db, user.id, params)
+    background.add_task(jobs.execute, data["id"], params)
+    return data
+
+
+@router.get("/analysis/jobs")
+async def history(db: AsyncSession = Depends(get_db),
+                  user=Depends(require_permission("analysis.run"))):
+    query = (select(jobs.LogJob).where(jobs.LogJob.owner == user.id)
+             .options(defer(jobs.LogJob.result)).order_by(jobs.LogJob.id.desc()).limit(jobs.LIMIT))
+    return [jobs.describe(j) for j in await db.scalars(query)]
+
+
+@router.get("/analysis/jobs/{job_id}")
+async def job_detail(job_id: int, db: AsyncSession = Depends(get_db),
+                     user=Depends(require_permission("analysis.run"))):
+    job = await db.scalar(select(jobs.LogJob).where(
+        jobs.LogJob.id == job_id, jobs.LogJob.owner == user.id))
+    if not job:
+        raise BizError("分析记录不存在", http_status=404)
+    return jobs.describe(job, full=True)

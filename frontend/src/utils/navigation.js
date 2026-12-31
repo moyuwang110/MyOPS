@@ -19,6 +19,7 @@ const menus = [
     children: [
       { title: '资产台账', icon: 'Files', path: '/assets', perm: 'asset.view' },
       { title: '资产拓扑', icon: 'Share', path: '/assets/topology', perm: 'asset.view' },
+      { title: '机柜管理', icon: 'Grid', path: '/assets/dcim', perm: 'asset.view' },
       { title: 'IP 地址管理', icon: 'Connection', path: '/ipam', perm: 'asset.view' },
     ],
   },
@@ -61,8 +62,8 @@ const sections = {
   ],
 }
 
-const common = new Set(['/assets', '/assets/topology', '/ipam', '/logs', '/logs/analysis', '/kb'])
-export function navigationFor(has, settingsTabs, limited = false) {
+const common = new Set(['/assets', '/assets/topology', '/assets/dcim', '/ipam', '/logs', '/logs/analysis', '/kb'])
+export function navigationFor(has, settingsTabs, limited = false, isAdmin = true) {
   const allowed = item => common.has(item.path) || (has(item.perm) && (!limited || item.path === '/resources'))
   const entries = limited
     ? [{ title: '我的告警', icon: 'Bell', path: '/resources', perm: 'alert.view' }, ...menus]
@@ -82,7 +83,7 @@ export function navigationFor(has, settingsTabs, limited = false) {
         }
         continue
       }
-      const tabs = sections[item.path]
+      const tabs = sections[item.path]?.filter(tab => isAdmin || tab.path !== '/assets/types')
       if (tabs) {
         for (const tab of tabs) {
           pages.set(tab.path, { parent: item.path, title: item.title, tabs })

@@ -241,7 +241,7 @@ def _render_markdown(report: dict[str, Any], meta: dict[str, Any]) -> str:
 
 async def analyze_logs(db: AsyncSession, platform: str, stream: str,
                        hosts: list[str], start_ts: int, end_ts: int,
-                       keyword: str = "") -> dict[str, Any]:
+                       keyword: str = "", progress=None) -> dict[str, Any]:
     """拉取选定日志并调用大模型生成 AI 诊断报告。"""
     start = time.time()
     rows = await log_analysis_service._fetch(
@@ -253,16 +253,22 @@ async def analyze_logs(db: AsyncSession, platform: str, stream: str,
             "所选时间范围和筛选条件下没有日志数据，无法生成 AI 报告",
             code="no_logs",
         )
+    if progress:
+        await progress("stats")
     stats = log_analysis_service.build_result(
         rows, stream, start_ts, end_ts, truncated)
 
     chain = await get_llm_chain(db)
     messages = _build_messages(stream, hosts, start_ts, end_ts, keyword,
                                stats, rows, truncated)
+    if progress:
+        await progress("model")
     resp = await chain.chat(messages, json_mode=True, max_tokens=4096)
     try:
         raw = parse_structured_json(resp.content)
     except LLMParserError as exc:
+        if progress:
+            await progress("repair")
         logger.warning("日志 AI 报告解析失败，发起修复重试: %s", exc)
         resp = await chain.chat(
             [
@@ -275,6 +281,12 @@ async def analyze_logs(db: AsyncSession, platform: str, stream: str,
         )
         raw = parse_structured_json(resp.content)
 
+    if progress:
+        await progress("render")
+    if not isinstance(raw, dict) or not any(raw.get(k) for k in (
+        "summary", "key_findings", "findings", "root_causes", "recommendations", "prevention"
+    )):
+        raise BizError("模型返回为空")
     report = _normalize_report(raw)
     duration_ms = int((time.time() - start) * 1000)
     meta = {

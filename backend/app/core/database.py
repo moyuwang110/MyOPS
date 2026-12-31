@@ -94,6 +94,9 @@ async def init_models() -> None:
 # 字段补齐清单：键为"表.列"，值为目标列类型（与模型定义保持同步）。
 # 仅覆盖"新增字段"场景（additive migration），不做 drop/rename。
 _PG_COLUMN_DDL = {
+    "ci_attributes.group_name": "VARCHAR(64) NOT NULL DEFAULT ''",
+    "ci_attributes.unique_group": "VARCHAR(64) NOT NULL DEFAULT ''",
+    "ci_attributes.configured": "BOOLEAN NOT NULL DEFAULT FALSE",
     # 多用户与 RBAC
     # 存量用户升级后默认给超级管理员，避免升级即失去权限
     "users.role": "VARCHAR(32) DEFAULT 'super_admin'",

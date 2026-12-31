@@ -109,3 +109,74 @@ async def test_analyze_logs_repairs_invalid_json(monkeypatch):
         None, "openobserve", "nginx", [], 1699999000, 1700001000)
     assert result["report"]["summary"] == "ok"
     assert chain.calls == 2
+
+
+@pytest.mark.asyncio
+async def test_job_history(client, auth_headers, monkeypatch):
+
+    async def fake_fetch(*args, **kwargs):
+        return _rows()
+
+    async def fake_chain(db):
+        return _Chain(json.dumps({"summary": "测试摘要"}))
+
+    monkeypatch.setattr(log_analysis_service, "_fetch", fake_fetch)
+    monkeypatch.setattr(log_ai_service, "get_llm_chain", fake_chain)
+    url = "/api/v1/logs/analysis/jobs"
+    created = await client.post(url, json={}, headers=auth_headers)
+    assert created.status_code == 202
+    key = str(created.json()["id"])
+    history = (await client.get(url, headers=auth_headers)).json()
+    assert history[0]["stage"] == "done" and "result" not in history[0]
+    detail = (await client.get(url + "/" + key, headers=auth_headers)).json()
+    assert "测试摘要" in detail["result"]["markdown"]
+    assert (await client.get(url + "/999999", headers=auth_headers)).status_code == 404
+
+
+    async def empty(*args, **kwargs):
+        return []
+
+    monkeypatch.setattr(log_analysis_service, "_fetch", empty)
+    await client.post(url, json={}, headers=auth_headers)
+    first = (await client.get(url, headers=auth_headers)).json()[0]
+    assert first["stage"] == "failed" and "没有日志" in first["error"]
+
+
+def test_safe_provider_errors():
+    from app.services.log_jobs import reason
+    error = reason(BizError("deepseek: 模型返回为空 | minimax: HTTP 402 SAMPLE_DETAIL"))
+    assert "deepseek" in error and "minimax" in error and "额度" in error
+    assert "SAMPLE_DETAIL" not in error
+
+
+@pytest.mark.asyncio
+async def test_personal_job_access_and_limit(client, auth_headers):
+    from app.services import log_jobs
+    from app.core.database import AsyncSessionLocal
+    from app.core.timeutil import utcnow
+    from app.models.auth import User
+    from sqlalchemy import select
+
+    url = "/api/v1/logs/analysis/jobs"
+    async with AsyncSessionLocal() as db:
+        uid = await db.scalar(select(User.id).where(User.role == "super_admin"))
+        db.add_all([log_jobs.LogJob(owner=uid, params={}, stage="done", finished=utcnow())
+                    for _ in range(30)])
+        await db.commit()
+        current = await log_jobs.create(db, uid, {})
+    rows = (await client.get(url, headers=auth_headers)).json()
+    assert len(rows) == 30 and rows[0]["id"] == current["id"]
+    assert (await client.post(url, json={}, headers=auth_headers)).status_code == 409
+    for role in ("ops","guest"):
+        import secrets
+        login = {"username":"panel" + role, "password":secrets.token_hex(16)}
+        client.cookies.clear()
+        created = await client.post("/api/v1/users", json={**login, "role":role}, headers=auth_headers)
+        assert created.status_code == 200
+        assert (await client.post("/api/v1/auth/login",json=login)).status_code == 200
+        res = await client.get(url)
+        if role == "ops":
+            assert res.json() == []
+            assert (await client.get(url+"/"+str(current["id"]))).status_code == 404
+        else:
+            assert res.status_code == 403
