@@ -11,7 +11,9 @@ from app.core.exceptions import BizError
 from app.services import rbac_service
 
 from typing import Literal
-from sqlalchemy import select, delete
+from sqlalchemy import select, delete, func
+from app.models.rbac import Role
+from sqlalchemy.exc import IntegrityError
 from app.models.asset import AssetGrant, CIType, CIChangeLog
 from app.models.auth import User
 from app.resource_access import Rules, Scope, validate_scope
@@ -49,9 +51,11 @@ async def list_roles(
     _user=Depends(require_permission("user.manage")),
 ) -> dict:
     roles = await rbac_service.list_roles(db)
+    counts = {k:n for k,n in await db.execute(select(User.role,func.count()).group_by(User.role))}
     return {
-        "items": [rbac_service.serialize_role(r) for r in roles],
+        "items": [dict(rbac_service.serialize_role(r), members=counts.get(r.code,0)) for r in roles],
         "permission_groups": rbac_service.permissions_by_group(),
+        "required": sorted(BASE_READS),
     }
 
 
@@ -278,3 +282,74 @@ async def update_access(uid:int, payload:AccessIn, db:AsyncSession=Depends(get_d
     await apply_menus(uid, payload, db, actor)
     await db.commit()
     return {'ok': True}
+
+
+BASE_READS = {'asset.view', 'log.view', 'kb.view', 'alert.view'}
+
+
+class RoleInput(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    description: str = Field(default='', max_length=500)
+    permissions: set[str]
+
+
+class NewRole(RoleInput):
+    code: str = Field(pattern=r'^[a-z][a-z0-9_]{1,31}$')
+
+
+async def persist_role(db, role, body):
+    name = body.name.strip()
+    if not name or await db.scalar(select(Role.id).where(
+        Role.code != role.code, func.lower(Role.name) == name.lower()
+    )):
+        raise BizError('角色名称为空或已存在', http_status=400)
+    perms = body.permissions
+    if 'user.manage' in perms or perms - rbac_service.PERMISSIONS.keys():
+        raise BizError('包含不可分配的权限', http_status=400)
+    if not BASE_READS <= perms:
+        raise BizError('请保留基础查看权限', http_status=400)
+    for child, parent in [('report.export','report.view'), ('config.edit','config.view'),
+                          ('remediation.execute_high','remediation.execute')]:
+        if child in perms and parent not in perms:
+            raise BizError('请先选择' + rbac_service.permission_label(parent), http_status=400)
+    role.name = name
+    role.description = body.description.strip()
+    role.permissions = sorted(perms)
+    db.add(role)
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise BizError('角色编码已存在', http_status=409) from None
+    await db.refresh(role)
+    return rbac_service.serialize_role(role)
+
+
+@router.post('/roles')
+async def add_role(body: NewRole, db: AsyncSession=Depends(get_db),
+                   actor=Depends(require_permission('user.manage'))):
+    if body.code in rbac_service.ROLE_PRESETS or await rbac_service.get_role(db, body.code):
+        raise BizError('角色编码已存在', http_status=409)
+    return await persist_role(db, Role(code=body.code, builtin=False), body)
+
+
+@router.put('/roles/{code}')
+async def edit_role(code: str, body: RoleInput, db: AsyncSession=Depends(get_db),
+                    actor=Depends(require_permission('user.manage'))):
+    role = await db.scalar(select(Role).filter_by(code=code).with_for_update())
+    if not role:
+        raise BizError('角色不存在', http_status=404)
+    # Built-in templates follow the shipped role definitions.
+    if role.builtin or code in rbac_service.ROLE_PRESETS:
+        raise BizError('内置角色请复制后修改', http_status=403)
+    return await persist_role(db, role, body)
+
+
+@router.get('/roles/{code}/members')
+async def role_members(code: str, db: AsyncSession=Depends(get_db),
+                       actor=Depends(require_permission('user.manage'))):
+    if not await rbac_service.get_role(db, code):
+        raise BizError('角色不存在', http_status=404)
+    users = await db.scalars(select(User).filter_by(role=code).order_by(User.username))
+    return [dict(username=u.username, display_name=u.display_name, enabled=u.enabled,
+                 auth_source=u.auth_source) for u in users]

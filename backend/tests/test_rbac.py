@@ -209,3 +209,32 @@ async def test_asset_model_grants(client,auth_headers,db_session):
     await _login(client,"modelops","pass-123456")
     assert (await client.get(root+"/types")).json()==[]
     assert (await client.get(root+"/instances")).json()["total"]==0
+
+
+async def test_custom_roles(client, auth_headers, db_session):
+    from app.services import rbac_service
+    from app.core.security import create_access_token
+    await rbac_service.seed_roles(db_session)
+    base='/api/v1/users/roles'
+    data=(await client.get(base,headers=auth_headers)).json()
+    body=dict(code='database_ops', name='数据库运维', permissions=data['required'])
+    async def create(**kw):
+        return await client.post(base,headers=auth_headers,json={**body,**kw})
+    assert (await create(permissions=['user.manage']+body['permissions'])).status_code==400
+    assert (await create()).status_code==200
+    assert (await create()).status_code==409
+    u=await _create_user(client,auth_headers,'dboperator',body['code'])
+    client.cookies.clear()
+    h={'Authorization':'Bearer '+create_access_token(u['username'])}
+    assert (await client.get(base,headers=h)).status_code==403
+    assert (await client.post(base,headers=h,json=body)).status_code==403
+    assert (await client.get('/api/v1/configs',headers=h)).status_code==403
+    assert (await client.put(base+'/ops',headers=auth_headers,json=body)).status_code==403
+    path=base+'/'+body['code']
+    members=(await client.get(path+'/members',headers=auth_headers)).json()
+    assert [i['username'] for i in members]==['dboperator']
+    assert (await client.get(path+'/members',headers=h)).status_code==403
+    body['permissions'].append('alert.close')
+    assert (await client.put(path,headers=auth_headers,json=body)).status_code==200
+    await rbac_service.seed_roles(db_session)
+    assert 'alert.close' in (await client.get('/api/v1/auth/me',headers=h)).json()['permissions']

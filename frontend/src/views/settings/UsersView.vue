@@ -58,21 +58,6 @@
                      layout="total, prev, pager, next" small @current-change="loadUsers" />
     </div>
 
-    <el-collapse class="role-doc">
-      <el-collapse-item name="roles" title="角色与权限说明（对齐 Zabbix 告警通知权限模型）">
-        <div v-for="r in roles" :key="r.code" class="role-row">
-          <div class="role-head">
-            <el-tag size="small" :type="roleTagType(r.code)">{{ r.name }}</el-tag>
-            <span class="text-muted">{{ r.description }}</span>
-          </div>
-          <div class="perm-tags">
-            <el-tag v-for="p in r.permissions" :key="p" size="small" type="info" effect="plain">
-              {{ permLabel(p) }}
-            </el-tag>
-          </div>
-        </div>
-      </el-collapse-item>
-    </el-collapse>
 
     <!-- 新建 / 编辑 -->
     <el-dialog v-model="dialogOpen" :title="editing ? '编辑用户' : '新建用户'" width="480px">
@@ -122,7 +107,6 @@ const auth = useAuthStore()
 const accessUser = ref(null)
 const users = ref([])
 const roles = ref([])
-const labelMap = ref({})
 const keyword = ref('')
 const loading = ref(false)
 const saving = ref(false)
@@ -141,9 +125,6 @@ function roleTagType(code) {
   return { super_admin: 'danger', admin: 'warning', ops: 'success' }[code] || 'info'
 }
 
-function permLabel(code) {
-  return labelMap.value[code] || code
-}
 
 function formatTime(v) {
   if (!v) return '-'
@@ -154,11 +135,6 @@ async function loadRoles() {
   try {
     const { data } = await api.get('/users/roles')
     roles.value = data.items || []
-    const map = {}
-    for (const g of data.permission_groups || []) {
-      for (const it of g.items || []) map[it.code] = it.label
-    }
-    labelMap.value = map
   } catch (e) {
     // 权限不足时由接口返回提示
   }
@@ -262,9 +238,4 @@ onMounted(async () => {
 .user-cell { display: flex; flex-direction: column; line-height: 1.3; }
 .name-line { display: flex; align-items: center; gap: 6px; }
 .pager { display: flex; justify-content: flex-end; margin-top: 12px; }
-.role-doc { margin-top: 18px; }
-.role-row { padding: 6px 0; border-bottom: 1px dashed var(--el-border-color-lighter); }
-.role-row:last-child { border-bottom: none; }
-.role-head { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; flex-wrap: wrap; }
-.perm-tags { display: flex; flex-wrap: wrap; gap: 6px; }
 </style>

@@ -73,7 +73,7 @@ const routes = [
       { path: 'ipam', name: 'ipam', component: () => import('../views/ipam/IPAMView.vue'), meta: { title: 'IP 地址管理', icon: 'Connection' } },
       { path: 'toolbox', redirect: '/ipam' },
       { path: 'toolbox/scan', redirect: '/ipam' },
-      { path: 'agents', name: 'agents', component: () => import('../views/settings/AgentsView.vue'), meta: { title: 'AI 分析 Agent', icon: 'MagicStick' } },
+      { path: 'agents', name: 'agents', component: () => import('../views/settings/AgentsView.vue'), meta: { perm: 'config.view', title: 'AI 分析 Agent', icon: 'MagicStick' } },
       {
         path: 'users',
         name: 'users',
@@ -86,7 +86,7 @@ const routes = [
         path: 'settings/:tab?',
         name: 'settings',
         component: () => import('../views/settings/SettingsView.vue'),
-        meta: {
+        meta: { perm: 'config.view',
           title: '系统配置', icon: 'Setting',
           children: [
             { path: 'zabbix', title: 'Zabbix' },

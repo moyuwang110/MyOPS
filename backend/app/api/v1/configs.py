@@ -15,7 +15,7 @@ from app.schemas.config import (
 )
 from app.services import config_service
 
-router = APIRouter(prefix="/configs", tags=["configs"], dependencies=[Depends(get_current_user)])
+router = APIRouter(prefix="/configs", tags=["configs"], dependencies=[Depends(require_permission("config.view"))])
 
 
 def _system_setting_out(row) -> SystemSettingOut:

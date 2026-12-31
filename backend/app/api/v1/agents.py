@@ -5,13 +5,13 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_permission
 from app.core.database import get_db
 from app.core.exceptions import BizError
 from app.integrations.llm.client import PROVIDER_META
 from app.services import agent_service
 
-router = APIRouter(prefix="/agents", tags=["agents"])
+router = APIRouter(prefix="/agents", tags=["agents"], dependencies=[Depends(require_permission("config.view"))])
 
 
 class AgentIn(BaseModel):
