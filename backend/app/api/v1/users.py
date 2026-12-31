@@ -14,6 +14,8 @@ from typing import Literal
 from sqlalchemy import select, delete
 from app.models.asset import AssetGrant, CIType, CIChangeLog
 from app.models.auth import User
+from app.resource_access import Rules, Scope, validate_scope
+from app.services.menu_access import options
 from app.services.menu_access import MenuAccess
 from app.services.asset_audit import encode
 
@@ -66,6 +68,14 @@ async def list_users(
         rbac_service.serialize_user(u, await rbac_service.role_name(db, u.role))
         for u in users
     ]
+    scopes = {x.user_id: x.rules for x in await db.scalars(select(Scope))}
+    counts = {}
+    for uid in await db.scalars(select(AssetGrant.user_id)):
+        counts[uid] = counts.get(uid, 0) + 1
+    for u, item in zip(users, items):
+        item['asset_count'] = counts.get(u.id, 0)
+        item['limited'] = u.id in scopes
+        item['menu_count'] = sum(i['checked'] for i in await options(db,u,item['limited']))
     return {"items": items, "total": total, "page": page, "page_size": page_size}
 
 
@@ -147,6 +157,12 @@ async def read_asset_access(uid: int,db: AsyncSession=Depends(get_db),
 @router.put("/{uid}/asset-access")
 async def save_asset_access(uid:int,payload:AssetAccessIn,db:AsyncSession=Depends(get_db),
                             actor=Depends(require_permission("user.manage"))):
+    await apply_assets(uid, payload, db, actor)
+    await db.commit()
+    return {"ok": True}
+
+
+async def apply_assets(uid, payload, db, actor):
     target=await db.get(User,uid,with_for_update=True)
     if not target or target.role=="super_admin":
         raise BizError("目标用户不存在或为超级管理员")
@@ -163,8 +179,7 @@ async def save_asset_access(uid:int,payload:AssetAccessIn,db:AsyncSession=Depend
             return encode("授权",{f"{models[k]} #{k}":"读写" if v=="write" else "只读" for k,v in entries.items()})
         db.add(CIChangeLog(ci_id=0,ci_name=target.username,ci_type="资产授权",action="update",
             operator=actor.username,field="资产授权",old_value=describe(old),new_value=describe(payload.grants)))
-        await db.commit()
-    return {"ok":True}
+
 
 
 class MenuAccessIn(BaseModel):
@@ -193,6 +208,12 @@ async def read_menus(uid: int, db: AsyncSession = Depends(get_db),
 @router.put('/{uid}/menu-access')
 async def save_menus(uid: int, payload: MenuAccessIn, db: AsyncSession = Depends(get_db),
                      actor=Depends(require_permission('user.manage'))):
+    await apply_menus(uid, payload, db, actor)
+    await db.commit()
+    return {"ok": True}
+
+
+async def apply_menus(uid, payload, db, actor):
     target, items = await menu_target(db, uid, True)
     selected = set(payload.menus)
     editable = {i['key'] for i in items if not i['reason']}
@@ -206,7 +227,52 @@ async def save_menus(uid: int, payload: MenuAccessIn, db: AsyncSession = Depends
         record.overrides = values
     else:
         db.add(MenuAccess(user_id=uid, overrides=values))
-    await db.commit()
     import logging
     logging.getLogger(__name__).info('菜单授权 operator=%s user=%s menus=%s', actor.id, uid, sorted(selected))
+
+
+
+class AccessIn(AssetAccessIn, MenuAccessIn):
+    rules: Rules | None
+    revision: str
+
+
+async def snapshot(db, target):
+    import hashlib
+    import json
+    scope = await db.get(Scope, target.id)
+    grants = await db.scalars(select(AssetGrant).filter_by(user_id=target.id))
+    data = dict(role=target.role, rules=scope.rules if scope else None,
+                grants={g.type_id:g.access for g in grants},
+                items=await options(db, target, False),
+                permissions=await rbac_service.permissions_of(db, target))
+    data['revision'] = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+    return data
+
+
+@router.get('/{uid}/access')
+async def read_access(uid:int, db:AsyncSession=Depends(get_db),
+                      actor=Depends(require_permission('user.manage'))):
+    target, _ = await menu_target(db, uid)
+    return await snapshot(db, target)
+
+
+@router.put('/{uid}/access')
+async def update_access(uid:int, payload:AccessIn, db:AsyncSession=Depends(get_db),
+                        actor=Depends(require_permission('user.manage'))):
+    target, _ = await menu_target(db, uid, True)
+    current = await snapshot(db, target)
+    if current['revision'] != payload.revision:
+        raise BizError('权限已变化，请重新打开设置', http_status=409)
+    scope = await db.get(Scope, uid)
+    if payload.rules is None:
+        if scope:
+            await db.delete(scope)
+    elif not scope or Rules(**scope.rules) != payload.rules:
+        await validate_scope(db, payload.rules)
+        await db.merge(Scope(user_id=uid, rules=payload.rules.model_dump()))
+    await db.flush()
+    await apply_assets(uid, payload, db, actor)
+    await apply_menus(uid, payload, db, actor)
+    await db.commit()
     return {'ok': True}

@@ -25,6 +25,12 @@
           <el-tag :type="roleTagType(row.role)" size="small">{{ row.role_name || row.role }}</el-tag>
         </template>
       </el-table-column>
+      <el-table-column label="权限概览" min-width="220">
+        <template #default="{row}">
+          <span v-if="row.role==='super_admin'">全部权限</span>
+          <span v-else>可选菜单 {{row.menu_count}} · 模型 {{row.asset_count}} · {{row.limited?'指定主机':'角色范围'}}</span>
+        </template>
+      </el-table-column>
       <el-table-column prop="email" label="邮箱" min-width="180" show-overflow-tooltip />
       <el-table-column label="状态" width="100">
         <template #default="{ row }">
@@ -35,10 +41,9 @@
       <el-table-column label="最近登录" width="170">
         <template #default="{ row }">{{ formatTime(row.last_login_at) }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="330" fixed="right">
+      <el-table-column label="操作" width="260" fixed="right">
         <template #default="{ row }">
-          <el-button v-if="row.role !== 'super_admin'" link type="primary" @click="menuUser=row">菜单授权</el-button>
-          <el-button v-if="row.role !== 'super_admin'" link type="primary" @click="accessUser=row">资产授权</el-button>
+          <el-button v-if="row.role !== 'super_admin'" link type="primary" @click="accessUser=row">权限设置</el-button>
           <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
           <el-button v-if="row.auth_source !== 'ad'" link type="warning"
                      @click="openResetPassword(row)">重置密码</el-button>
@@ -46,8 +51,7 @@
         </template>
       </el-table-column>
     </el-table>
-    <MenuAccess v-if="menuUser" :user="menuUser" @close="menuUser=null" />
-    <AssetAccess v-if="accessUser" :user="accessUser" @close="accessUser=null" />
+    <AccessDrawer @saved="loadUsers" v-if="accessUser" :user="accessUser" @close="accessUser=null" />
 
     <div class="pager">
       <el-pagination v-model:current-page="page" :page-size="pageSize" :total="total"
@@ -107,8 +111,7 @@
 </template>
 
 <script setup>
-import MenuAccess from "./MenuAccess.vue"
-import AssetAccess from "./AssetAccess.vue"
+import AccessDrawer from "./AccessDrawer.vue"
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Search } from '@element-plus/icons-vue'
@@ -116,7 +119,6 @@ import api from '../../utils/api'
 import { useAuthStore } from '../../stores/auth'
 
 const auth = useAuthStore()
-const menuUser = ref(null)
 const accessUser = ref(null)
 const users = ref([])
 const roles = ref([])

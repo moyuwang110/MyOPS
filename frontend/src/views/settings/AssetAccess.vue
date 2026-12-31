@@ -1,9 +1,5 @@
 <template>
-  <el-drawer :model-value="true" :title="'资产授权 · ' + user.username" size="min(720px, 100vw)"
-             :before-close="close" :close-on-click-modal="false">
-    <div v-loading="loading">
-      <el-alert v-if="failed" title="加载失败，请关闭后重试" type="error" :closable="false" />
-      <template v-if="ready">
+<div>
         <div class="summary">
           <el-input v-model="term" clearable placeholder="搜索分组、模型或编码" style="max-width:280px"/>
           <span>已授权 {{ Object.keys(grants).length }} / {{ types.length }} 个模型</span>
@@ -26,55 +22,21 @@
           </div>
         </section>
         <el-empty v-if="!groups.length" description="没有匹配的模型"/>
-      </template>
-    </div>
-    <template #footer>
-      <el-button @click="close">取消</el-button>
-      <el-button type="primary" :loading="saving" :disabled="!ready" @click="save">保存授权</el-button>
-    </template>
-  </el-drawer>
+</div>
 </template>
 <script setup>
-import { computed, onMounted, ref } from 'vue'
-import { ElMessage } from 'element-plus'
-import api from '../../utils/api'
-import { buildGroups } from '../assets/assetMenu'
-const props = defineProps({ user: Object })
-const emit = defineEmits(['close'])
-const url = '/users/' + props.user.id + '/asset-access'
-const loading = ref(true), saving = ref(false), failed = ref(false)
-const ready = computed(() => !loading.value && !failed.value)
-const term = ref(''), types = ref([]), meta = ref({}), grants = ref({}), canWrite = ref(false)
+import {computed, ref, toRefs} from 'vue'
+import {buildGroups} from '../assets/assetMenu'
+const props=defineProps({types:Array,meta:Object,grants:Object,canWrite:Boolean})
+const {types,meta,grants,canWrite}=toRefs(props)
+const term=ref('')
 const groups = computed(() => buildGroups(types.value, meta.value, term.value))
 const modes = computed(() => [
   {value:'none',label:'未授权'}, {value:'read',label:'只读'}, {value:'write',label:'读写'}
 ].slice(0, canWrite.value ? 3 : 2))
-function close() { if (!saving.value) emit('close') }
 function set(id, value) {
   if (value === 'none') delete grants.value[id]
   else grants.value[id] = value
-}
-onMounted(async () => {
-  try {
-    const [access, models, groups] = await Promise.all([
-      api.get(url), api.get('/assets/types'), api.get('/assets/model-groups')
-    ])
-    types.value = models.data
-    meta.value = groups.data
-    canWrite.value = access.data.can_write
-    for (const [id,v] of Object.entries(access.data.grants)) set(id,canWrite.value ? v : 'read')
-  } catch { failed.value = true }
-  finally { loading.value = false }
-})
-async function save() {
-  if (!ready.value || saving.value) return
-  saving.value = true
-  try {
-    await api.put(url,{grants:grants.value})
-    ElMessage.success('资产授权已更新')
-    emit('close')
-  } catch (e) { ElMessage.error(e.response?.data?.message || '授权保存失败') }
-  finally { saving.value = false }
 }
 </script>
 <style scoped>

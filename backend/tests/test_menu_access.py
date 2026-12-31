@@ -39,3 +39,25 @@ async def test_toggle(client, db_session, auth_headers):
     assert (await client.put(intel + '/CVE-2026-1234/review', headers=headers,
                              json={'state':'doing'})).status_code == 403
     assert (await client.get(intel, headers=auth_headers)).status_code == 200
+
+
+async def test_combined(client, auth_headers, db_session):
+    person = User(username='combined',role='guest',password_hash='unused')
+    db_session.add(person)
+    await db_session.flush()
+    db_session.add(Scope(user_id=person.id,rules={'handle':True}))
+    await db_session.commit()
+    url=f'/api/v1/users/{person.id}/access'
+    async def read():
+        return (await client.get(url,headers=auth_headers)).json()
+    data=await read()
+    payload=dict(revision=data['revision'],menus=['invalid'],grants={},rules=None)
+    assert (await client.put(url,json=payload,headers=auth_headers)).status_code==400
+    assert (await read())['rules']['handle']
+    payload['menus']=['intel']
+    assert (await client.put(url,json=payload,headers=auth_headers)).status_code==200
+    assert (await read())['rules'] is None
+    assert (await client.put(url,json=payload,headers=auth_headers)).status_code==409
+    from app.resource_access import Rules
+    assert Rules(handle=True).allows('ack')
+    assert not Rules(handle=True,close=False).allows('close')

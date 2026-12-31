@@ -33,6 +33,12 @@ class Rules(BaseModel):
     hosts: list[str] = Field(default_factory=list, max_length=5000)
     servers: bool = False
     handle: bool = False
+    ack: bool | None = None
+    close: bool | None = None
+
+    def allows(self, op):
+        value = getattr(self, op)
+        return self.handle if value is None else value
     apm: bool = False
     notify: bool = True
     severity: int = Field(3, ge=0, le=5)
@@ -111,13 +117,17 @@ async def suggestions(operator=Depends(admin), db=Depends(get_db)):
 async def save(uid:int, r:Rules, operator=Depends(admin), db=Depends(get_db)):
     u = await db.get(User,uid)
     check(u and u.role!="super_admin")
+    await validate_scope(db,r)
+    await db.merge(Scope(user_id=uid,rules=r.model_dump()))
+    await db.commit()
+    return {"ok":True}
+
+
+async def validate_scope(db,r):
     c=await get_zabbix_client(db)
     hosts=await inventory(c)
     groups=await c.call("hostgroup.get",dict(output=["groupid"]))
     check(set(r.groups)<={g["groupid"] for g in groups} and set(r.hosts)<={h["id"] for h in hosts},"资源已变更，请刷新")
-    await db.merge(Scope(user_id=uid,rules=r.model_dump()))
-    await db.commit()
-    return {"ok":True}
 
 
 @router.delete("/settings/{uid}")
@@ -170,14 +180,14 @@ async def desk(page:int=1, state:Literal["problem","resolved"]="problem", host:s
         client=await get_zabbix_client(db)
         usage=(await client.host_usage_map()).get(host,{})
     return dict(hosts=hosts,alerts=rows,total=total,notices=notices,usage=usage,
-        ack=r.handle and "alert.acknowledge" in p,close=r.handle and "alert.close" in p,
+        ack=r.allows("ack") and "alert.acknowledge" in p,close=r.allows("close") and "alert.close" in p,
         apm=r.apm and "log.view" in p)
 
 
 @router.post("/event/{eid}/{op}")
 async def handle(eid:str,op:Literal["ack","close"],ctx=Depends(access),db=Depends(get_db)):
     r,p,hosts,user=ctx
-    check(r.handle and "alert.view" in p and ("alert.close" if op=="close" else "alert.acknowledge") in p)
+    check(r.allows(op) and "alert.view" in p and ("alert.close" if op=="close" else "alert.acknowledge") in p)
     check(await db.scalar(select(Alert.id).where(*alert_filter(hosts),Alert.event_id==eid)))
     fn=alert_service.resolve_alert if op=="close" else alert_service.acknowledge_alert
     await fn(db,eid,operator=user.username)
